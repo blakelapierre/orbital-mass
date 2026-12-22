@@ -1,49 +1,40 @@
 # Orbital Mass
 
-Strategy orbital RTS with a real crypto economy (in progress).
+Strategy orbital RTS with a **real BCH deposit path**.
 
-High-level point-and-click orders. An N-body physics engine resolves motion and capture. Authoritative checkpoints of ownership are the on-chain target. **Deposits** create mass claims proportional to BCH; capturing transfers the claim; withdrawal redeems value.
+High-level orders, N-body physics, capture, WebRTC multiplayer, and **on-chain claim-by-txid**.
+
+## On-chain deposits
+
+1. Set a **treasury** CashAddr (`bitcoincash:…` mainnet).
+2. Send BCH to that address from any wallet.
+3. Paste the **txid** → **Claim on-chain**.
+4. Client verifies outputs via Blockchair, mints mass (`10 mass / BCH`), binds claim to `txid:vout`.
+5. Withdraw marks the claim in the ledger; actual BCH return is operator/covenant (see `ONCHAIN.md` + `contracts/DepositVault.cash`).
+
+Mock deposit still works offline for testing without a wallet.
 
 ## Play
 
-Open `index.html` in a modern browser.
+Open `index.html`. Solo or **Host room / Join room** (PeerJS).
 
-### Deposits
-- Enter an amount in BCH → **Deposit** creates a mass claim (`mass = BCH × 10`).
-- Only your player color deposits when connected (Host = A, Guest = B).
-- Select your claim → **Withdraw selected** removes it and credits the mock ledger.
-- Checkpoint JSON includes active deposits, claim positions, and withdrawn totals (the shape that would settle on-chain).
-
-Still a **mock ledger** in the client — no real BCH is moved yet. Structure matches a future CashToken flow.
-
-### Solo
-Works offline. You can deposit as the local player (defaults to A until you host/join).
-
-### Two browsers (WebRTC)
-1. Browser 1: **Host room** → copy room id.
-2. Browser 2: paste → **Join room**.
-3. Host = Player A (red). Guest = Player B (green).
-4. Host runs physics; deposits/orders/ejects/withdraws sync over PeerJS.
-
-### Controls
-- Click ship → destination: order  
-- Right-click: eject smaller mass (momentum); larger captures smaller  
-- Wheel zoom · Ctrl+drag pan · Shift+drag rotate  
+Controls: order (click ship → dest), right-click eject, larger captures smaller, camera zoom/pan/rotate.
 
 ## Status
 
 | Piece | Status |
 |--------|--------|
-| Local playable prototype | Yes |
-| Physics + orders + eject + capture | Yes |
-| WebRTC two-browser multiplayer | Yes (prototype) |
-| Deposit → mass claims + withdraw ledger | Yes (mock BCH amounts) |
-| Real on-chain CashToken settlement | No |
+| Playable client + multiplayer | Yes |
+| Physics, orders, eject, capture | Yes |
+| Mock deposit / withdraw ledger | Yes |
+| **On-chain claim by txid (BCH mainnet)** | Yes |
+| CashScript vault sketch | Yes (`contracts/`) |
+| Trustless NFT redemption covenant | Not yet |
+| Automatic payout of withdrawals | Operator-mediated |
 
-## Architecture target
+## Docs
 
-- **Client**: sim + graphics (this repo)
-- **On-chain (BCH CashTokens)**: deposit covenants issue mass-claim tokens; checkpoints commit ownership; withdrawal redeems against deposit wallets
-- Optional finer timescale chain later while value stays in BCH wallets
+- `ONCHAIN.md` — deposit / claim / withdraw architecture  
+- `contracts/DepositVault.cash` — CashScript operator vault  
 
-Based on patterns from system_creator, nbody-raycaster, and meridian.
+Based on system_creator / nbody-raycaster / meridian patterns.

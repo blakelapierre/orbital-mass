@@ -1,0 +1,31 @@
+// Orbital Mass — deposit vault sketch (CashScript)
+// Holds BCH; issues / releases against game claim checkpoints.
+// This is the on-chain shape. Client verifies deposits via txid today;
+// a full deploy needs operator keys or a stronger covenant + claim NFT.
+
+pragma cashscript ^0.10.0;
+
+/**
+ * Simple vault:
+ * - anyone can deposit (just send BCH to the P2SH address)
+ * - operator can pay out a withdrawal to a given recipient (covers prototype)
+ * - later: replace operator with checkpoint-root + claim NFT redemption
+ */
+contract DepositVault(pubkey operator) {
+    // Operator sends `amount` sats to `recipient` (withdrawal of a game claim)
+    function withdraw(sig operatorSig, int amount, bytes20 recipientPkHash) {
+        require(checkSig(operatorSig, operator));
+        require(tx.outputs.length >= 1);
+        // P2PKH to recipient
+        bytes25 pkh = new LockingBytecodeP2PKH(recipientPkHash);
+        require(tx.outputs[0].lockingBytecode == pkh);
+        require(tx.outputs[0].value == amount);
+    }
+
+    // Operator can sweep remaining funds (emergency / migration)
+    function sweep(sig operatorSig, bytes20 recipientPkHash) {
+        require(checkSig(operatorSig, operator));
+        bytes25 pkh = new LockingBytecodeP2PKH(recipientPkHash);
+        require(tx.outputs[0].lockingBytecode == pkh);
+    }
+}
