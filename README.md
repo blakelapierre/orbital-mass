@@ -1,40 +1,30 @@
 # Orbital Mass
 
-Strategy orbital RTS with a **real BCH deposit path**.
+3D strategy orbital RTS with **BCH CashToken claim / redeem** design.
 
-High-level orders, N-body physics, capture, WebRTC multiplayer, and **on-chain claim-by-txid**.
+## Play link
 
-## On-chain deposits
+Repo: https://github.com/blakelapierre/orbital-mass  
 
-1. Set a **treasury** CashAddr (`bitcoincash:…` mainnet).
-2. Send BCH to that address from any wallet.
-3. Paste the **txid** → **Claim on-chain**.
-4. Client verifies outputs via Blockchair, mints mass (`10 mass / BCH`), binds claim to `txid:vout`.
-5. Withdraw marks the claim in the ledger; actual BCH return is operator/covenant (see `ONCHAIN.md` + `contracts/DepositVault.cash`).
+- Open [`index.html`](https://github.com/blakelapierre/orbital-mass/blob/main/index.html) → raw → save/open locally  
+- Or enable **GitHub Pages** on `main` / root → `https://blakelapierre.github.io/orbital-mass/`
 
-Mock deposit still works offline for testing without a wallet.
+## CashToken path
 
-## Play
+1. Deposit BCH → **Claim on-chain** (txid verified).
+2. Claim NFT commitment: `sats || ownerPkHash` (`contracts/ClaimRedemption.cash`).
+3. **Build CashToken redeem** emits the spend intent (burn NFT → pay owner).
 
-Open `index.html`. Solo or **Host room / Join room** (PeerJS).
+See `ONCHAIN.md`.
 
-Controls: order (click ship → dest), right-click eject, larger captures smaller, camera zoom/pan/rotate.
+## Features
 
-## Status
+- N-body physics, high-level orders, eject + capture  
+- WebRTC host/join (PeerJS)  
+- Mock + on-chain deposit claims  
+- Redeem intent builder for CashToken path  
 
-| Piece | Status |
-|--------|--------|
-| Playable client + multiplayer | Yes |
-| Physics, orders, eject, capture | Yes |
-| Mock deposit / withdraw ledger | Yes |
-| **On-chain claim by txid (BCH mainnet)** | Yes |
-| CashScript vault sketch | Yes (`contracts/`) |
-| Trustless NFT redemption covenant | Not yet |
-| Automatic payout of withdrawals | Operator-mediated |
+## Controls
 
-## Docs
-
-- `ONCHAIN.md` — deposit / claim / withdraw architecture  
-- `contracts/DepositVault.cash` — CashScript operator vault  
-
-Based on system_creator / nbody-raycaster / meridian patterns.
+Wheel zoom · Ctrl+drag pan · Shift+drag rotate · click ship→dest · right-click eject  
+Host = A, Guest = B when multiplayer.

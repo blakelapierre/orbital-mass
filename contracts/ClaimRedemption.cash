@@ -1,0 +1,39 @@
+// Orbital Mass — CashToken claim NFT redemption (CashScript)
+// NFT commitment (28 bytes): uint64_BE(sats) || ownerPkHash(20)
+// Redeem burns NFT and pays full UTXO value to ownerPkHash.
+// Transfer rewrites ownerPkHash while keeping sats prefix + value + category.
+
+pragma cashscript ^0.10.0;
+
+contract ClaimRedemption() {
+    function redeem() {
+        require(tx.inputs[this.activeInputIndex].tokenCategory != 0x);
+        bytes commitment = tx.inputs[this.activeInputIndex].nftCommitment;
+        require(commitment.length == 28);
+
+        bytes20 ownerPkHash = bytes20(commitment.split(8)[1]);
+        int payout = tx.inputs[this.activeInputIndex].value;
+        require(payout >= 546);
+
+        // Burn path: single BCH output, no token
+        require(tx.outputs.length == 1);
+        require(tx.outputs[0].lockingBytecode == new LockingBytecodeP2PKH(ownerPkHash));
+        require(tx.outputs[0].value == payout);
+        require(tx.outputs[0].tokenCategory == 0x);
+    }
+
+    function transfer(bytes20 newOwnerPkHash) {
+        require(tx.inputs[this.activeInputIndex].tokenCategory != 0x);
+        bytes commitment = tx.inputs[this.activeInputIndex].nftCommitment;
+        require(commitment.length == 28);
+
+        bytes satsPrefix = commitment.split(8)[0];
+        bytes newCommitment = satsPrefix + bytes(newOwnerPkHash);
+
+        require(tx.outputs.length == 1);
+        require(tx.outputs[0].lockingBytecode == tx.inputs[this.activeInputIndex].lockingBytecode);
+        require(tx.outputs[0].value == tx.inputs[this.activeInputIndex].value);
+        require(tx.outputs[0].tokenCategory == tx.inputs[this.activeInputIndex].tokenCategory);
+        require(tx.outputs[0].nftCommitment == newCommitment);
+    }
+}
