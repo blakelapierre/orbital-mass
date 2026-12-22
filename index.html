@@ -1,21 +1,17 @@
 <!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Orbital Mass</title></head>
+<html><head><meta charset="utf-8"><title>Orbital Mass</title>
+<script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
+</head>
 <body style="background:#000;color:#8af;font-family:monospace;margin:0">
 <div id="ld">Loading Orbital Mass…</div>
-<script src="chunk0.js"></script>
-<script src="chunk1.js"></script>
-<script src="chunk2.js"></script>
-<script src="chunk3.js"></script>
-<script src="chunk4.js"></script>
-<script src="chunk5.js"></script>
-<script src="chunk6.js"></script>
 <script>
 try {
-  const b64 = window.__OM_CHUNKS.join('');
-  const html = decodeURIComponent(escape(atob(b64)));
+  const z = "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";
+  const bin = Uint8Array.from(atob(z), c => c.charCodeAt(0));
+  const html = pako.inflate(bin, { to: "string" });
   document.open(); document.write(html); document.close();
 } catch (e) {
-  document.getElementById('ld').textContent = 'Load error: ' + e;
+  document.getElementById("ld").textContent = "Load error: " + e;
 }
 </script>
 </body></html>
