@@ -1,1 +1,21 @@
-PLACEHOLDER
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Orbital Mass</title></head>
+<body style="background:#000;color:#8af;font-family:monospace;margin:0">
+<div id="ld">Loading Orbital Mass…</div>
+<script src="chunk0.js"></script>
+<script src="chunk1.js"></script>
+<script src="chunk2.js"></script>
+<script src="chunk3.js"></script>
+<script src="chunk4.js"></script>
+<script src="chunk5.js"></script>
+<script src="chunk6.js"></script>
+<script>
+try {
+  const b64 = window.__OM_CHUNKS.join('');
+  const html = decodeURIComponent(escape(atob(b64)));
+  document.open(); document.write(html); document.close();
+} catch (e) {
+  document.getElementById('ld').textContent = 'Load error: ' + e;
+}
+</script>
+</body></html>

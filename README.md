@@ -1,30 +1,28 @@
 # Orbital Mass
 
-3D strategy orbital RTS with **BCH CashToken claim / redeem** design.
+Browser multiplayer N-body strategy prototype with BCH deposit → mass claims, capture, and CashToken redeem path.
 
-## Play link
+## Play
 
-Repo: https://github.com/blakelapierre/orbital-mass  
+**Live (GitHub Pages):** https://blakelapierre.github.io/orbital-mass/
 
-- Open [`index.html`](https://github.com/blakelapierre/orbital-mass/blob/main/index.html) → raw → save/open locally  
-- Or enable **GitHub Pages** on `main` / root → `https://blakelapierre.github.io/orbital-mass/`
+Open that URL (or this repo’s `index.html`). No build step.
 
-## CashToken path
+### Controls
+- **Wheel** zoom · **Ctrl+drag** pan · **Shift+drag** rotate
+- **Click** your ship, **click** destination (order)
+- **Right-click** eject mass (momentum)
+- Larger mass **captures** smaller enemy mass
+- Select a ship to see its **BCH value**
 
-1. Deposit BCH → **Claim on-chain** (txid verified).
-2. Claim NFT commitment: `sats || ownerPkHash` (`contracts/ClaimRedemption.cash`).
-3. **Build CashToken redeem** emits the spend intent (burn NFT → pay owner).
+### Crypto flow
+1. **Deposit** — mock offline, or on-chain (pay treasury → paste txid → Claim)
+2. **Gain** — capture smaller enemy claims
+3. **Withdraw / redeem** — select claim → Withdraw (ledger) or Build CashToken redeem
 
-See `ONCHAIN.md`.
+Rate: **10 mass = 1 BCH**
 
-## Features
+### Multiplayer
+Host room → share room id → second browser Join. Host is A (authoritative physics).
 
-- N-body physics, high-level orders, eject + capture  
-- WebRTC host/join (PeerJS)  
-- Mock + on-chain deposit claims  
-- Redeem intent builder for CashToken path  
-
-## Controls
-
-Wheel zoom · Ctrl+drag pan · Shift+drag rotate · click ship→dest · right-click eject  
-Host = A, Guest = B when multiplayer.
+See `ONCHAIN.md` and `contracts/` for CashToken sketches.
