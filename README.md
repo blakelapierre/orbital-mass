@@ -1,32 +1,46 @@
 # Orbital Mass
 
-Strategy orbital RTS with a real crypto economy.
+Strategy orbital RTS with a real crypto economy (in progress).
 
-High-level point-and-click orders. An N-body physics engine (style of system_creator / nbody-raycaster / meridian) resolves motion, gravity, and line-of-sight. Authoritative checkpoints of ownership and state go on-chain. Deposits of BCH (or CashTokens) create mass claims; capturing another player’s mass transfers the claim; withdrawal redeems the underlying value to a wallet.
+High-level point-and-click orders. An N-body physics engine resolves motion and capture. Authoritative checkpoints of ownership are the on-chain target. Deposits of BCH (CashTokens) will create mass claims; capturing transfers the claim; withdrawal redeems value.
 
-## Current prototype
+## Play
 
-`index.html` is a self-contained browser demo:
+Open `index.html` in a modern browser (or GitHub Pages).
 
-- Two local players (A / B) with mass from mock deposits
-- Click your ship, then click a destination (high-level order)
-- Continuous N-body integration client-side
-- Checkpoint button emits a compact state root (the thing that would be committed on-chain)
-- Mock deposit buttons add more mass claims
+### Solo
+Works offline. Two local colors (A/B) — you can drive both for testing.
 
-Open `index.html` in a browser (or host the repo on GitHub Pages).
+### Two browsers (WebRTC)
+1. Browser 1: click **Host room** → copy the room id shown.
+2. Browser 2: paste the room id → **Join room**.
+3. Host is **Player A** (red). Guest is **Player B** (green).
+4. Each player only controls their own mass. Host runs the physics; state syncs ~10×/sec.
 
-## Architecture sketch
+Uses [PeerJS](https://peerjs.com/) for signaling (public cloud). Connection is peer-to-peer after that.
 
-- **Client**: full sim + ray queries + travel view (graphics off-chain)
-- **On-chain (BCH CashTokens preferred)**: deposit covenants issue mass-claim tokens; checkpoints commit ownership + compact state; withdrawal burns/redeems claims against the deposit wallets
-- **Optional finer timescale**: own chain or L2 for denser checkpoints while value stays in BCH wallets
+### Controls
+- Click ship → click destination: high-level order
+- Right-click: eject smaller mass (momentum transfer); only larger mass captures smaller
+- Wheel / pinch: zoom
+- Ctrl+drag: pan
+- Shift+drag: rotate 3D
+- Checkpoint: mock on-chain state root
 
-## Next
+## Status
 
-- Real CashToken deposit/withdraw flow
-- Multiplayer sync (WebRTC or similar)
-- Capture resolution rules that transfer claims
-- Proper fixed-point determinism for checkpoint agreement
+| Piece | Status |
+|--------|--------|
+| Local playable prototype | Yes |
+| Physics + orders + eject + capture | Yes |
+| WebRTC two-browser multiplayer | Yes (prototype) |
+| Real crypto deposits | No (mock only) |
+| On-chain CashToken settlement | No |
 
-Based on patterns from blakelapierre/system_creator, nbody-raycaster, and meridian.
+## Architecture target
+
+- **Client**: sim + graphics (this repo)
+- **On-chain (BCH CashTokens)**: deposit covenants issue mass-claim tokens; checkpoints commit ownership; withdrawal redeems
+- Optional finer timescale chain later while value stays in BCH wallets
+
+Based on patterns from system_creator, nbody-raycaster, and meridian.
