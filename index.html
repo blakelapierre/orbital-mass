@@ -96,11 +96,11 @@ let totalWithdrawn = { A: 0, B: 0 };
 // --- Open mining / sim verification ---
 const MINER_CUT = 0.05;
 const SHED_START = 30;       // mass above this may shed free debris
-const SHED_INTERVAL = 45;    // min ticks between sheds for a body
-const SHED_FRAC = 0.006;     // each emission ~0.6% of parent mass (tiny)
-const SHED_MAX_PIECE = 1.5;  // hard cap on piece mass
-const SHED_SPEED = 4.5;      // eject speed so pieces clear parent radius
-const SHED_IMMUNE = 100;     // ticks before free debris can be captured/merged
+const SHED_INTERVAL = 180;   // ticks between sheds (slow drip)
+const SHED_FRAC = 0.002;     // ~0.2% of parent mass per emission
+const SHED_MAX_PIECE = 0.6;  // hard cap on piece mass
+const SHED_SPEED = 0.55;     // gentle; aim for bound orbits around parent
+const SHED_IMMUNE = 60;      // short immunity while clearing contact
           // 5% of each deposit → BCH reward pool
 const ORB_PER_BLOCK = 10;        // mock mine-token (ORB) per accepted block
 const TICKS_PER_BLOCK = 40;      // physics ticks sealed per mine
@@ -335,7 +335,7 @@ function shedFromLargeMasses() {
     if (parent.shedCooldown > 0) continue;
     // interval shortens slightly for very large masses, but stays infrequent
     const excess = parent.mass - SHED_START;
-    const interval = Math.max(24, Math.floor(SHED_INTERVAL / (1 + excess / 120)));
+    const interval = Math.max(120, Math.floor(SHED_INTERVAL / (1 + excess / 200)));
     parent.shedCooldown = interval;
     // one small piece proportional to parent size
     let piece = Math.min(SHED_MAX_PIECE, Math.max(0.35, parent.mass * SHED_FRAC));
@@ -350,31 +350,41 @@ function shedFromLargeMasses() {
 }
 
 function spawnFreeDebris(parent, pieceMass, ux, uy, uz) {
-  pieceMass = Math.max(0.25, Math.min(SHED_MAX_PIECE, pieceMass));
+  pieceMass = Math.max(0.15, Math.min(SHED_MAX_PIECE, pieceMass));
   if (parent.mass - pieceMass < 5) return;
   parent.mass -= pieceMass;
   parent.r = Math.max(4, Math.cbrt(parent.mass) * 0.5);
-  const speed = SHED_SPEED + Math.random() * 1.5;
-  const recoil = (pieceMass / Math.max(parent.mass, 1)) * speed * 0.35;
-  parent.vx -= ux * recoil;
-  parent.vy -= uy * recoil;
-  parent.vz -= uz * recoil;
-  // spawn well outside contact radius so no instant re-merge
-  const gap = parent.r + 6 + pieceMass;
+  // place just outside contact, slight radial drift + tangential for orbit
+  const gap = parent.r + 1.2 + Math.cbrt(pieceMass);
+  const px = parent.x + ux * gap;
+  const py = parent.y + uy * gap;
+  const pz = parent.z + uz * gap;
+  // tangential basis (perp to radial in xy)
+  let tx = -uy, ty = ux, tz = 0;
+  const tlen = Math.hypot(tx, ty, tz) || 1;
+  tx /= tlen; ty /= tlen;
+  // circular-ish speed around parent: v ~ sqrt(G*M/r) scaled to our soft gravity
+  const sep = Math.hypot(px - parent.x, py - parent.y, pz - parent.z) || gap;
+  const vOrb = Math.min(1.2, Math.sqrt(Math.max(G * parent.mass / sep, 0)) * 8);
+  const speed = SHED_SPEED * (0.7 + Math.random() * 0.4);
+  const radial = speed * 0.25; // small outward component
+  const tang = vOrb + speed * 0.5;
+  const recoil = (pieceMass / Math.max(parent.mass, 1)) * speed * 0.2;
+  parent.vx -= (ux * radial + tx * tang) * recoil / speed;
+  parent.vy -= (uy * radial + ty * tang) * recoil / speed;
+  parent.vz -= uz * radial * recoil / speed;
   const child = new Body(
-    parent.x + ux * gap,
-    parent.y + uy * gap,
-    parent.z + uz * gap,
-    parent.vx + ux * speed,
-    parent.vy + uy * speed,
-    parent.vz + uz * speed,
+    px, py, pz,
+    parent.vx + ux * radial + tx * tang,
+    parent.vy + uy * radial + ty * tang,
+    parent.vz + uz * radial,
     pieceMass,
     colorForOwner('free'),
     true,
     'free-' + Math.random().toString(36).slice(2, 7),
     'free'
   );
-  child.r = Math.max(2.5, Math.cbrt(pieceMass) * 0.5);
+  child.r = Math.max(2.2, Math.cbrt(pieceMass) * 0.45);
   child.immuneTicks = SHED_IMMUNE;
   child.shedFrom = parent.claimId;
   bodies.push(child);
