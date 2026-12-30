@@ -209,38 +209,93 @@ function step(n=1) {
       b.y += b.vy * dt;
       b.z += b.vz * dt;
     }
-    // capture: larger captures smaller enemy
-    for (const a of bodies) {
-      if (!a.isShip) continue;
-      for (const b of bodies) {
-        if (a === b || !b.isShip || a.owner === b.owner) continue;
-        if (a.mass <= b.mass) continue;
-        const d = Math.hypot(a.x-b.x, a.y-b.y, a.z-b.z);
-        if (d < 25) {
-          const loserOwner = b.owner;
-          const loserId = b.claimId;
-          b.owner = a.owner;
-          b.color = colorForOwner(a.owner);
-          b.justCaptured = 45; // frames of pulse
-          a.justWon = 45;
+    // same-owner merge + enemy capture
+    const MERGE_R = 25;
+    const toRemove = new Set();
+    const ships = bodies.filter(b => b.isShip);
+    for (let i = 0; i < ships.length; i++) {
+      const a = ships[i];
+      if (toRemove.has(a)) continue;
+      for (let j = i + 1; j < ships.length; j++) {
+        const b = ships[j];
+        if (toRemove.has(b)) continue;
+        const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+        if (d >= MERGE_R) continue;
+
+        if (a.owner === b.owner) {
+          // merge: keep heavier (or a), conserve mass + momentum
+          const keep = a.mass >= b.mass ? a : b;
+          const eat = keep === a ? b : a;
+          const m0 = keep.mass, m1 = eat.mass, m = m0 + m1;
+          keep.vx = (m0 * keep.vx + m1 * eat.vx) / m;
+          keep.vy = (m0 * keep.vy + m1 * eat.vy) / m;
+          keep.vz = (m0 * keep.vz + m1 * eat.vz) / m;
+          keep.x = (m0 * keep.x + m1 * eat.x) / m;
+          keep.y = (m0 * keep.y + m1 * eat.y) / m;
+          keep.z = (m0 * keep.z + m1 * eat.z) / m;
+          keep.mass = m;
+          keep.r = Math.max(4, Math.cbrt(m) * 0.5);
+          keep.order = keep.order || eat.order;
+          keep.justWon = 45;
+          // fold deposit ledger into survivor
+          const depK = deposits.find(d => d.claimId === keep.claimId && d.status === 'active');
+          const depE = deposits.find(d => d.claimId === eat.claimId && d.status === 'active');
+          if (depK && depE) {
+            depK.bch = (depK.bch || 0) + (depE.bch || 0);
+            depK.mass = keep.mass;
+            depE.status = 'merged';
+          } else if (depE && !depK) {
+            depE.claimId = keep.claimId;
+            depE.mass = keep.mass;
+          } else if (depK) {
+            depK.mass = keep.mass;
+          }
+          toRemove.add(eat);
           captureFx.push({
-            x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2,
-            t: 40,
-            winner: a.claimId, loser: loserId,
-            winnerOwner: a.owner, loserOwner
+            x: keep.x, y: keep.y, z: keep.z, t: 35,
+            winner: keep.claimId, loser: eat.claimId,
+            winnerOwner: keep.owner, loserOwner: keep.owner
           });
           captureBanner = {
-            text: `CAPTURE · ${a.owner} took ${loserOwner}'s ${loserId} (${a.mass.toFixed(1)} > mass)`,
-            until: performance.now() + 2800
+            text: `MERGE · ${keep.owner} ${keep.claimId} + ${eat.claimId} → mass ${keep.mass.toFixed(1)}`,
+            until: performance.now() + 2200
           };
-          pendingCaptures.push({
-            claimId: loserId,
-            from: loserOwner,
-            to: a.owner,
-            mass: +b.mass.toFixed(4),
-            tick: epoch * 10000 + ticksInBlock
-          });
+          if (selected === eat) selected = keep;
+          continue;
         }
+
+        // enemy: larger captures smaller (ownership only; both bodies remain)
+        const big = a.mass >= b.mass ? a : b;
+        const small = big === a ? b : a;
+        if (big.mass <= small.mass) continue;
+        const loserOwner = small.owner;
+        const loserId = small.claimId;
+        small.owner = big.owner;
+        small.color = colorForOwner(big.owner);
+        small.justCaptured = 45;
+        big.justWon = 45;
+        captureFx.push({
+          x: (big.x + small.x) / 2, y: (big.y + small.y) / 2, z: (big.z + small.z) / 2,
+          t: 40,
+          winner: big.claimId, loser: loserId,
+          winnerOwner: big.owner, loserOwner
+        });
+        captureBanner = {
+          text: `CAPTURE · ${big.owner} took ${loserOwner}'s ${loserId} (${big.mass.toFixed(1)} > mass)`,
+          until: performance.now() + 2800
+        };
+        pendingCaptures.push({
+          claimId: loserId,
+          from: loserOwner,
+          to: big.owner,
+          mass: +small.mass.toFixed(4),
+          tick: epoch * 10000 + ticksInBlock
+        });
+      }
+    }
+    if (toRemove.size) {
+      for (let i = bodies.length - 1; i >= 0; i--) {
+        if (toRemove.has(bodies[i])) bodies.splice(i, 1);
       }
     }
     ticksInBlock++;
