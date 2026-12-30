@@ -97,10 +97,11 @@ let totalWithdrawn = { A: 0, B: 0 };
 const MINER_CUT = 0.05;
 const SHED_START = 30;       // mass above this may shed free debris
 const SHED_INTERVAL = 180;   // ticks between sheds (slow drip)
-const SHED_FRAC = 0.002;     // ~0.2% of parent mass per emission
-const SHED_MAX_PIECE = 0.6;  // hard cap on piece mass
-const SHED_SPEED = 0.55;     // gentle; aim for bound orbits around parent
-const SHED_IMMUNE = 60;      // short immunity while clearing contact
+const SHED_FRAC = 0.0002;    // ~0.02% of parent mass per emission
+const SHED_MAX_PIECE = 0.25; // hard cap on piece mass
+const SHED_SPEED = 0.35;     // gentle radial; tangential sets close orbit
+const SHED_IMMUNE = 50;      // short immunity while clearing contact
+      // short immunity while clearing contact
           // 5% of each deposit → BCH reward pool
 const ORB_PER_BLOCK = 10;        // mock mine-token (ORB) per accepted block
 const TICKS_PER_BLOCK = 40;      // physics ticks sealed per mine
@@ -350,29 +351,27 @@ function shedFromLargeMasses() {
 }
 
 function spawnFreeDebris(parent, pieceMass, ux, uy, uz) {
-  pieceMass = Math.max(0.15, Math.min(SHED_MAX_PIECE, pieceMass));
+  pieceMass = Math.max(0.05, Math.min(SHED_MAX_PIECE, pieceMass));
   if (parent.mass - pieceMass < 5) return;
   parent.mass -= pieceMass;
   parent.r = Math.max(4, Math.cbrt(parent.mass) * 0.5);
-  // place just outside contact, slight radial drift + tangential for orbit
-  const gap = parent.r + 1.2 + Math.cbrt(pieceMass);
+  // close orbit: just outside contact radius
+  const gap = parent.r + 0.8 + Math.cbrt(pieceMass) * 0.3;
   const px = parent.x + ux * gap;
   const py = parent.y + uy * gap;
   const pz = parent.z + uz * gap;
-  // tangential basis (perp to radial in xy)
   let tx = -uy, ty = ux, tz = 0;
   const tlen = Math.hypot(tx, ty, tz) || 1;
   tx /= tlen; ty /= tlen;
-  // circular-ish speed around parent: v ~ sqrt(G*M/r) scaled to our soft gravity
   const sep = Math.hypot(px - parent.x, py - parent.y, pz - parent.z) || gap;
-  const vOrb = Math.min(1.2, Math.sqrt(Math.max(G * parent.mass / sep, 0)) * 8);
-  const speed = SHED_SPEED * (0.7 + Math.random() * 0.4);
-  const radial = speed * 0.25; // small outward component
-  const tang = vOrb + speed * 0.5;
-  const recoil = (pieceMass / Math.max(parent.mass, 1)) * speed * 0.2;
-  parent.vx -= (ux * radial + tx * tang) * recoil / speed;
-  parent.vy -= (uy * radial + ty * tang) * recoil / speed;
-  parent.vz -= uz * radial * recoil / speed;
+  // soft-G circular speed scaled so debris stays in a tight ring
+  const vCirc = Math.sqrt(Math.max(G * parent.mass / sep, 0)) * 5.5;
+  const tang = Math.max(0.15, Math.min(0.9, vCirc));
+  const radial = SHED_SPEED * (0.15 + Math.random() * 0.2);
+  const recoil = (pieceMass / Math.max(parent.mass, 1)) * 0.08;
+  parent.vx -= (ux * radial + tx * tang) * recoil;
+  parent.vy -= (uy * radial + ty * tang) * recoil;
+  parent.vz -= uz * radial * recoil;
   const child = new Body(
     px, py, pz,
     parent.vx + ux * radial + tx * tang,
@@ -384,7 +383,7 @@ function spawnFreeDebris(parent, pieceMass, ux, uy, uz) {
     'free-' + Math.random().toString(36).slice(2, 7),
     'free'
   );
-  child.r = Math.max(2.2, Math.cbrt(pieceMass) * 0.45);
+  child.r = Math.max(1.8, Math.cbrt(pieceMass) * 0.4);
   child.immuneTicks = SHED_IMMUNE;
   child.shedFrom = parent.claimId;
   bodies.push(child);
