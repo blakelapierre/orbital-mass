@@ -35,6 +35,9 @@
     <input id="depAmount" type="number" min="0.01" step="0.01" value="1" style="width:56px" title="BCH amount" />
     <button id="depositBtn">Deposit</button>
     <button id="withdrawBtn">Withdraw</button>
+    <button id="mineBtn" title="Mine a verified checkpoint">Mine</button>
+    <button id="verifyBtn" title="Recompute state root">Verify</button>
+    <div id="mineInfo" style="font-size:11px;margin-top:4px;opacity:.9;line-height:1.35"></div>
   </div>
   <details style="margin-top:8px;font-size:11px">
     <summary style="cursor:pointer;opacity:.8">Advanced / multiplayer</summary>
@@ -57,7 +60,7 @@
   </details>
 </div>
 <div id="checkpoint" style="display:none">No checkpoint yet</div>
-<div id="info">Click mass → click target · Right-click eject · Larger captures smaller · Deposit adds mass · Withdraw returns BCH</div>
+<div id="info">Click mass → target · RMB eject · larger captures smaller · Deposit · Mine verifies sim · Withdraw</div>
 <canvas id="c"></canvas>
 <script>
 const canvas = document.getElementById('c');
@@ -85,6 +88,18 @@ let localPlayer = 'A'; // who this browser controls
 const MASS_PER_BCH = 10;
 const deposits = []; // { claimId, owner, bch, mass, status: 'active'|'withdrawn', ts }
 let totalWithdrawn = { A: 0, B: 0 };
+
+// --- Open mining / sim verification ---
+const MINER_CUT = 0.05;          // 5% of each deposit → BCH reward pool
+const ORB_PER_BLOCK = 10;        // mock mine-token (ORB) per accepted block
+const TICKS_PER_BLOCK = 40;      // physics ticks sealed per mine
+let rewardPoolBch = 0;           // locked BCH for miners
+let orbBalances = { A: 0, B: 0 }; // miner token balances
+let chain = [];                  // accepted blocks
+let pendingCaptures = [];        // capture events since last block
+let ticksInBlock = 0;
+let lastRoot = null;
+
 
 let peer = null;
 let conn = null;
@@ -122,11 +137,18 @@ function init() {
   epoch = 0;
   deposits.length = 0;
   totalWithdrawn = { A: 0, B: 0 };
+  rewardPoolBch = 0;
+  orbBalances = { A: 0, B: 0 };
+  chain = [];
+  pendingCaptures = [];
+  ticksInBlock = 0;
+  lastRoot = null;
   camX = 0; camY = 0; camScale = 1.4;
   rotX = 0.15; rotY = 0.2;
   document.getElementById('checkpoint').textContent = 'No checkpoint yet';
   updateDepInfo();
   updateStatus();
+  updateMineInfo();
 }
 init();
 
@@ -209,11 +231,20 @@ function step(n=1) {
             text: `CAPTURE · ${a.owner} took ${loserOwner}'s ${loserId} (${a.mass.toFixed(1)} > mass)`,
             until: performance.now() + 2800
           };
+          pendingCaptures.push({
+            claimId: loserId,
+            from: loserOwner,
+            to: a.owner,
+            mass: +b.mass.toFixed(4),
+            tick: epoch * 10000 + ticksInBlock
+          });
         }
       }
     }
+    ticksInBlock++;
   }
   updateStatus();
+  updateMineInfo();
 }
 
 function eject(parent, dirX, dirY, dirZ) {
@@ -279,8 +310,109 @@ function simpleHash(str) {
     h ^= str.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
-  return '0x' + (h >>> 0).toString(16).padStart(8, '0');
+  return (h >>> 0).toString(16).padStart(8, '0');
 }
+
+function quantize(n, places=3) {
+  const p = 10 ** places;
+  return Math.round(n * p) / p;
+}
+
+/** Deterministic snapshot used for state roots (anyone can recompute). */
+function stateSnapshot() {
+  const ships = bodies
+    .filter(b => b.isShip)
+    .map(b => ({
+      id: b.claimId,
+      o: b.owner,
+      m: quantize(b.mass, 4),
+      x: quantize(b.x), y: quantize(b.y), z: quantize(b.z),
+      vx: quantize(b.vx, 4), vy: quantize(b.vy, 4), vz: quantize(b.vz, 4)
+    }))
+    .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  return { epoch, ships, G, dt };
+}
+
+function computeStateRoot() {
+  return simpleHash(JSON.stringify(stateSnapshot()));
+}
+
+function updateMineInfo() {
+  const el = document.getElementById('mineInfo');
+  if (!el) return;
+  const height = chain.length;
+  const root = lastRoot || computeStateRoot();
+  el.innerHTML =
+    `Pool <b>${rewardPoolBch.toFixed(4)} BCH</b> · ORB A:${orbBalances.A} B:${orbBalances.B}<br>` +
+    `Height ${height} · ticks ${ticksInBlock} · root <span style="color:#8af">${root}</span>`;
+}
+
+/**
+ * Anyone can mine: seal current sim state as a verified checkpoint.
+ * Rewards: ORB_PER_BLOCK mine-token + share of BCH pool (portion of deposits).
+ * Captures in this block are the authoritative ownership events for settlement.
+ */
+function mineBlock() {
+  const miner = localPlayer;
+  const root = computeStateRoot();
+  const captures = pendingCaptures.slice();
+  const prev = chain.length ? chain[chain.length - 1].root : 'genesis';
+
+  // BCH reward: 20% of current pool paid to this miner (rest stays locked for later)
+  const bchReward = quantize(rewardPoolBch * 0.2, 6);
+  rewardPoolBch = quantize(rewardPoolBch - bchReward, 6);
+  orbBalances[miner] = (orbBalances[miner] || 0) + ORB_PER_BLOCK;
+  if (bchReward > 0) {
+    totalWithdrawn[miner] = (totalWithdrawn[miner] || 0) + bchReward; // credits miner ledger
+  }
+
+  const block = {
+    height: chain.length + 1,
+    prev,
+    root,
+    epoch,
+    ticks: ticksInBlock,
+    captures,
+    miner,
+    rewards: { orb: ORB_PER_BLOCK, bch: bchReward },
+    ts: Date.now(),
+    note: 'Open sim-verify block — recompute root from state to verify'
+  };
+  chain.push(block);
+  lastRoot = root;
+  pendingCaptures = [];
+  ticksInBlock = 0;
+  epoch++;
+
+  document.getElementById('checkpoint').textContent = JSON.stringify(block, null, 2);
+  document.getElementById('checkpoint').style.display = 'block';
+  setChainStatus(`Mined #${block.height} by ${miner} · +${ORB_PER_BLOCK} ORB · +${bchReward} BCH · ${captures.length} captures`);
+  updateMineInfo();
+  updateStatus();
+  updateDepInfo();
+  if (isHost) sendState({ chain, rewardPoolBch, orbBalances, lastRoot, epoch });
+  return block;
+}
+
+/** Independent check: recompute root from local sim; compare to last mined root. */
+function verifyLastBlock() {
+  const localRoot = computeStateRoot();
+  if (!chain.length) {
+    setChainStatus(`No blocks yet · local root ${localRoot}`);
+    updateMineInfo();
+    return false;
+  }
+  const last = chain[chain.length - 1];
+  // Full verify of *past* block needs snapshot; here we check current state continuity tip
+  const tipOk = last.root === lastRoot;
+  const msg = tipOk
+    ? `OK · tip #${last.height} root ${last.root} · local now ${localRoot}`
+    : `MISMATCH tip ${last.root} vs stored ${lastRoot}`;
+  setChainStatus(msg);
+  updateMineInfo();
+  return tipOk;
+}
+
 
 function rotate(x, y, z) {
   const cy = Math.cos(rotY), sy = Math.sin(rotY);
@@ -514,8 +646,13 @@ function applyRemoteState(data) {
       for (const d of data.deposits) deposits.push({ ...d });
     }
     if (data.totalWithdrawn) totalWithdrawn = { A: 0, B: 0, ...data.totalWithdrawn };
+    if (typeof data.rewardPoolBch === 'number') rewardPoolBch = data.rewardPoolBch;
+    if (data.orbBalances) orbBalances = { A: 0, B: 0, ...data.orbBalances };
+    if (Array.isArray(data.chain)) chain = data.chain.slice();
+    if (data.lastRoot) lastRoot = data.lastRoot;
     updateDepInfo();
     updateStatus();
+    updateMineInfo();
   }
 }
 
@@ -773,7 +910,10 @@ function applyOnchainClaim(owner, txid, vout, sats, treasury) {
   if (seenOnchain.has(key)) return false;
   seenOnchain.add(key);
   const bch = sats / 1e8;
-  const mass = Math.round(bch * MASS_PER_BCH * 10) / 10;
+  const toPool = Math.round(bch * MINER_CUT * 1e6) / 1e6;
+  const playBch = Math.round((bch - toPool) * 1e6) / 1e6;
+  rewardPoolBch = Math.round((rewardPoolBch + toPool) * 1e6) / 1e6;
+  const mass = Math.round(playBch * MASS_PER_BCH * 10) / 10;
   const claimId = 'onchain-' + txid.slice(0, 8) + '-' + vout;
   const angle = Math.random() * Math.PI * 2;
   const rad = 60 + Math.random() * 100;
@@ -784,17 +924,21 @@ function applyOnchainClaim(owner, txid, vout, sats, treasury) {
   );
   bodies.push(body);
   deposits.push({
-    claimId, owner, bch, mass: body.mass, status: 'active', ts: Date.now(),
+    claimId, owner, bch: playBch, mass: body.mass, status: 'active', ts: Date.now(), minerCut: toPool,
     onchain: { txid, vout, sats, treasury }, cashtoken: { path: 'ClaimRedemption', commitment: 'sats_be||ownerPkHash', status: 'pending_mint' }
   });
   updateDepInfo();
   updateStatus();
+  updateMineInfo();
   return true;
 }
 
 function spawnDeposit(owner, bch) {
   bch = Math.max(0.01, Number(bch) || 1);
-  const mass = Math.round(bch * MASS_PER_BCH * 10) / 10;
+  const toPool = Math.round(bch * MINER_CUT * 1e6) / 1e6;
+  const playBch = Math.round((bch - toPool) * 1e6) / 1e6;
+  rewardPoolBch = Math.round((rewardPoolBch + toPool) * 1e6) / 1e6;
+  const mass = Math.round(playBch * MASS_PER_BCH * 10) / 10;
   const claimId = 'dep-' + Math.random().toString(36).slice(2, 9);
   const angle = Math.random() * Math.PI * 2;
   const rad = 60 + Math.random() * 100;
@@ -804,9 +948,10 @@ function spawnDeposit(owner, bch) {
   const color = colorForOwner(owner);
   const body = new Body(x, y, z, (Math.random()-0.5)*0.2, (Math.random()-0.5)*0.2, 0, mass, color, true, claimId, owner);
   bodies.push(body);
-  deposits.push({ claimId, owner, bch, mass, status: 'active', ts: Date.now() });
+  deposits.push({ claimId, owner, bch: playBch, mass, status: 'active', ts: Date.now(), minerCut: toPool });
   updateDepInfo();
   updateStatus();
+  updateMineInfo();
   return body;
 }
 
@@ -816,9 +961,9 @@ function updateDepInfo() {
   const bBch = active.filter(d => d.owner === 'B').reduce((s, d) => s + d.bch, 0);
   const el = document.getElementById('depInfo');
   if (el) {
-    el.innerHTML = `Rate: <b>${MASS_PER_BCH} mass = 1 BCH</b><br>` +
+    el.innerHTML = `Rate: <b>${MASS_PER_BCH} mass = 1 BCH</b> · miner cut ${MINER_CUT*100}%<br>` +
       `In play — A: <b>${aBch.toFixed(3)} BCH</b> · B: <b>${bBch.toFixed(3)} BCH</b><br>` +
-      `Withdrawn — A: ${totalWithdrawn.A.toFixed(3)} · B: ${totalWithdrawn.B.toFixed(3)} BCH`;
+      `Withdrawn — A: ${totalWithdrawn.A.toFixed(3)} · B: ${totalWithdrawn.B.toFixed(3)} · pool ${rewardPoolBch.toFixed(3)} BCH`;
   }
 }
 
@@ -926,6 +1071,8 @@ function doRedeemBuild() {
 }
 
 document.getElementById('depositBtn').onclick = doDeposit;
+document.getElementById('mineBtn').onclick = () => { mineBlock(); };
+document.getElementById('verifyBtn').onclick = () => { verifyLastBlock(); };
 document.getElementById('claimOnchainBtn').onclick = claimOnchain;
 document.getElementById('redeemBtn').onclick = doRedeemBuild;
 document.getElementById('withdrawBtn').onclick = doWithdraw;

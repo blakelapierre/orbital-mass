@@ -1,52 +1,89 @@
-# Orbital Mass — on-chain (BCH CashTokens)
+# Orbital Mass — on-chain + open mining
 
 ## Play
 
-Latest client is the repo `index.html`. After it is on `main`:
+- Repo `index.html` / GitHub Pages: https://blakelapierre.github.io/orbital-mass/
+- Local: `play.html` or `index.html` in this project
 
-- **GitHub raw / mirror:** open the file from the repo and “Open in browser”, or  
-- **GitHub Pages** (if enabled): `https://blakelapierre.github.io/orbital-mass/`  
-- **Local:** open `index.html` from this project folder.
+## Problem
 
-Until Pages is enabled, download `index.html` from the repo or use the project copy.
+Physics runs **off-chain**. Capture only moves BCH when **claim ownership** is updated on-chain (CashToken NFT).
 
-## CashToken redemption path (current design)
+## Solution: open sim-verifying miners
+
+Anyone may run a **miner** that:
+
+1. Runs the same deterministic N-body rules (`G`, `dt`, capture threshold).
+2. Seals a **block / checkpoint**: `prevRoot → newRoot`, epoch, capture list.
+3. Others **verify** by recomputing the state root from the public state snapshot.
+
+Accepted captures in a block are the events that authorize CashToken `transfer(claim → winner)` before `redeem`.
+
+### Block body (client today)
+
+```json
+{
+  "height": 1,
+  "prev": "genesis",
+  "root": "a1b2c3d4",
+  "captures": [{ "claimId": "...", "from": "B", "to": "A", "mass": 12.5 }],
+  "miner": "A",
+  "rewards": { "orb": 10, "bch": 0.01 }
+}
+```
+
+- **Mine** — seal current sim, list captures since last block, pay miner.
+- **Verify** — recompute local tip / continuity check.
+
+Later: full verify = store post-block snapshot; independent node replays inputs from `prev` snapshot and checks `root`.
+
+## Miner economics
+
+| Source | Rule |
+|--------|------|
+| **Deposit cut** | `MINER_CUT = 5%` of each deposit → **BCH reward pool** (rest becomes playable mass) |
+| **ORB token** | `10 ORB` minted to miner per accepted block (game mine-token; can map to CashToken later) |
+| **BCH payout** | Each block pays miner **20% of current pool**; remainder stays locked for future miners |
+
+So security budget grows with deposits: more locked value → more incentive to mine/verify correctly.
+
+## CashToken redemption path
 
 ### Commitment (claim NFT)
 
-28 bytes:
-
 | Bytes | Meaning |
 |-------|---------|
-| 0–7 | `uint64` big-endian satoshis locked in the claim |
-| 8–27 | owner `pkHash` (P2PKH) |
+| 0–7 | `uint64` BE satoshis |
+| 8–27 | owner `pkHash` |
+
+### Lifecycle
+
+1. **Deposit** — BCH in; 5% to miner pool; 95% → mass claim (NFT pending mint).
+2. **Play + mine** — captures appear in verified blocks.
+3. **Settle** — for each capture in accepted blocks, `transfer` NFT to winner pkHash.
+4. **Redeem** — winner burns NFT; sats paid out.
 
 ### Contracts
 
 | File | Role |
 |------|------|
-| `contracts/ClaimRedemption.cash` | **Primary** — per-claim UTXO with NFT; `redeem()` burns NFT + pays owner; `transfer()` updates owner pkHash |
-| `contracts/DepositVault.cash` | Optional pooled vault (operator withdraw) |
+| `contracts/ClaimRedemption.cash` | Per-claim UTXO + NFT; `redeem` / `transfer` |
+| `contracts/DepositVault.cash` | Optional pool / operator path |
 
-### Lifecycle
+## Security notes
 
-1. **Deposit** — Player sends BCH. Client **Claim on-chain** verifies `txid` (Blockchair) and creates a game claim bound to `txid:vout`.
-2. **Mint (next deploy step)** — Issuer/minter creates a CashToken NFT for that claim with the 28-byte commitment; UTXO holds the sats under `ClaimRedemption`.
-3. **Play** — Capture / eject update *game* ownership. On-chain owner is updated via `transfer(newOwnerPkHash)` when settling a checkpoint (or player-driven).
-4. **Redeem** — Owner selects claim → sets **payout cashaddr** → **Build CashToken redeem**. Intent JSON is emitted for a wallet/operator to spend the claim UTXO through `redeem()` (NFT burned, BCH to pkHash).
+- No treasury private key in the browser.
+- Miner rewards are ledger credits in the prototype; production pays from the on-chain pool covenant.
+- Validity = deterministic re-sim (or fraud proof), not pure PoW. PoW/stake can elect who proposes the next block.
 
-### Client today
+## Client status
 
-| Step | Status |
-|------|--------|
-| Verify deposit txid → mass | Yes |
-| Bind claim to outpoint | Yes |
-| Build redeem intent JSON | Yes |
-| Deploy category + mint NFT | Manual / next |
-| Browser wallet auto-redeem tx | Not yet |
-
-## Security
-
-- No private keys in the browser.
-- Trust-minimized path is **per-claim NFT UTXO** under `ClaimRedemption`, not a hot operator wallet.
-- Until mint/deploy is live, deposits are verified on-chain but NFT mint is still a follow-up transaction by the issuer.
+| Feature | Status |
+|---------|--------|
+| Deposit → mass | Yes |
+| 5% miner pool | Yes |
+| Mine block + ORB + BCH reward | Yes (ledger) |
+| Capture list in block | Yes |
+| State root | Yes |
+| Independent full re-sim from snapshot | Partial (tip verify) |
+| On-chain transfer from block | Next |
