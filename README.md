@@ -2,20 +2,13 @@
 
 Browser multiplayer N-body strategy prototype with BCH deposit → mass claims, capture, and CashToken redeem path.
 
-## Play (recommended right now)
+## Play
 
-Open the full client from the project workspace:
+**Live (GitHub Pages):** https://blakelapierre.github.io/orbital-mass/
 
-- `play.html` or `index.html` in the Grok project **artifacts** folder
-- Or local server: `http://127.0.0.1:8080/play.html`
+Open that URL after Pages is enabled (Settings → Pages → Deploy from `main` / root).
 
-That file is the complete game (no redirect).
-
-### Deploy to GitHub Pages yourself
-
-1. Copy workspace `index.html` / `play.html` over this repo’s `index.html` (replace the loader).
-2. Repo **Settings → Pages → Deploy from branch `main` / root**.
-3. Play at: https://blakelapierre.github.io/orbital-mass/
+Or open `index.html` locally — no build step.
 
 ### Controls
 - **Wheel** zoom · **Ctrl+drag** pan · **Shift+drag** rotate

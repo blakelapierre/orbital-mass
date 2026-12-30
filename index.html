@@ -1,21 +1,1105 @@
 <!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Orbital Mass</title>
-<script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbital Mass — Multiplayer Prototype</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; background:#000; color:#ddd; font-family:monospace; overflow:hidden; touch-action:none; }
+  #ui { position:absolute; top:8px; left:8px; background:rgba(0,0,0,.85); padding:10px; border-radius:6px; z-index:10; max-width:460px; }
+  button { margin:2px; padding:6px 10px; background:#222; color:#ddd; border:1px solid #444; cursor:pointer; }
+  button:hover { background:#333; }
+  button:disabled { opacity:0.4; cursor:default; }
+  input { margin:2px; padding:4px 8px; background:#111; color:#ddd; border:1px solid #444; width:140px; }
+  #info { position:absolute; bottom:8px; left:8px; background:rgba(0,0,0,.85); padding:8px; font-size:12px; max-width:520px; }
+  #checkpoint { position:absolute; top:8px; right:8px; background:rgba(0,0,0,.85); padding:10px; max-width:340px; font-size:11px; white-space:pre-wrap; max-height:45vh; overflow:auto; border:1px solid #333; }
+  canvas { display:block; }
+  .playerA { color:#ff5555; }
+  .playerB { color:#55ff55; }
+  #net { margin-top:6px; padding-top:6px; border-top:1px solid #333; font-size:12px; }
+  #netStatus { color:#8af; }
+</style>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
-<body style="background:#000;color:#8af;font-family:monospace;margin:0">
-<div id="ld">Loading Orbital Mass…</div>
+<body>
+<div id="ui">
+  <b>Orbital Mass</b> — multiplayer<br>
+  <span class="playerA">● Player A</span> / <span class="playerB">● Player B</span><br>
+  <button id="pause">Pause</button>
+  <button id="step">Step</button>
+  <button id="checkpoint">Checkpoint</button>
+  <button id="reset">Reset</button><br>
+  <div id="selBox" style="margin:6px 0;padding:8px;border:1px solid #3a3;border-radius:4px;background:rgba(0,40,0,.35);">
+    <b style="color:#8f8">Selected claim</b>
+    <div id="selInfo" style="font-size:12px;line-height:1.45;margin-top:4px;color:#ccc">Click a ship (A red / B green) to see its <b>BCH value</b>.</div>
+  </div>
+  <div id="depositBox" style="margin:6px 0;padding:8px;border:1px solid #444;border-radius:4px;background:rgba(20,20,40,.5);max-height:42vh;overflow:auto;">
+    <b style="color:#fc6">Crypto economy</b>
+    <div style="font-size:11px;line-height:1.4;margin:6px 0 8px;color:#bbb">
+      <b style="color:#ddd">How value works</b><br>
+      • <b>Deposit BCH</b> → creates mass in space (10 mass per 1 BCH)<br>
+      • <b>Gain</b> by capturing smaller enemy mass (you take their claim)<br>
+      • <b>Withdraw / redeem</b> turns your mass back into BCH (ledger + CashToken path)
+    </div>
+    <div style="font-size:11px;margin-bottom:6px;padding:4px;border-left:3px solid #68f">
+      <b>1. Deposit</b><br>
+      <span style="opacity:.85">On-chain:</span> send BCH to treasury, paste txid, claim.<br>
+      <input id="treasuryAddr" placeholder="treasury bitcoincash:…" style="width:95%;max-width:300px" /><br>
+      <input id="claimTxid" placeholder="payment txid" style="width:95%;max-width:300px" />
+      <button id="claimOnchainBtn">Claim deposit</button><br>
+      <span style="opacity:.85">Or practice offline:</span>
+      <input id="depAmount" type="number" min="0.01" step="0.01" value="1" style="width:56px" /> BCH
+      <button id="depositBtn">Mock deposit</button>
+    </div>
+    <div style="font-size:11px;margin-bottom:6px;padding:4px;border-left:3px solid #8c8">
+      <b>2. Gain</b><br>
+      Order your mass near a <i>smaller</i> enemy claim — larger captures smaller. Captured value is yours.
+    </div>
+    <div style="font-size:11px;margin-bottom:6px;padding:4px;border-left:3px solid #c86">
+      <b>3. Withdraw / redeem</b><br>
+      Select your claim → Withdraw (ledger) or set cashaddr → CashToken redeem intent.<br>
+      <button id="withdrawBtn">Withdraw selected → BCH ledger</button><br>
+      <input id="ownerCashAddr" placeholder="your payout cashaddr" style="width:95%;max-width:300px" />
+      <button id="redeemBtn">Build CashToken redeem</button>
+    </div>
+    <span id="depInfo" style="font-size:11px;color:#9cf"></span>
+    <div id="chainStatus" style="font-size:11px;color:#8af;margin-top:4px"></div>
+  </div>
+  <span id="status">starting…</span>
+  <div id="net">
+    <div id="netStatus">Offline (solo)</div>
+    <button id="hostBtn">Host room</button>
+    <button id="joinBtn">Join room</button>
+    <input id="roomInput" placeholder="room id" />
+    <div style="margin-top:4px;font-size:11px;opacity:0.8">You control only your color. Peer syncs physics + captures.</div>
+  </div>
+  <small>Wheel zoom · Ctrl+drag pan · Shift+drag rotate · Click ship→dest · Right-click eject · Larger captures smaller</small>
+</div>
+<div id="checkpoint">No checkpoint yet</div>
+<div id="info">Deposit → mass in space → capture enemy mass to gain → withdraw/redeem for BCH. Select a ship to see its crypto value.</div>
+<canvas id="c"></canvas>
 <script>
-(async () => {
-  try {
-    const n = 16;
-    const parts = await Promise.all([...Array(n).keys()].map(i => fetch("p" + i + ".b64").then(r => { if (!r.ok) throw new Error("missing p"+i); return r.text(); })));
-    const z = parts.map(p => p.trim()).join("");
-    const bin = Uint8Array.from(atob(z), c => c.charCodeAt(0));
-    const html = pako.inflate(bin, { to: "string" });
-    document.open(); document.write(html); document.close();
-  } catch (e) {
-    document.getElementById("ld").innerHTML = "Load error: " + e + "<br>Use local play.html from the project folder for offline play.";
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W, H;
+function resize() { W = canvas.width = innerWidth; H = canvas.height = innerHeight; }
+resize(); addEventListener('resize', resize);
+
+const G = 4e-4;
+const dt = 0.05;
+let running = true;
+let epoch = 0;
+let selected = null;
+
+// camera
+let camX = 0, camY = 0, camScale = 1.4;
+let rotX = 0.15, rotY = 0.2;
+let dragging = false;
+let rotating = false;
+let lastMX = 0, lastMY = 0;
+let pinchDist = 0;
+
+// multiplayer
+let localPlayer = 'A'; // who this browser controls
+const MASS_PER_BCH = 10;
+const deposits = []; // { claimId, owner, bch, mass, status: 'active'|'withdrawn', ts }
+let totalWithdrawn = { A: 0, B: 0 };
+
+let peer = null;
+let conn = null;
+let isHost = false;
+let roomId = null;
+let lastSync = 0;
+const SYNC_MS = 100;
+
+const captureFx = []; // capture flash rings
+let captureBanner = null; // top banner text
+
+class Body {
+  constructor(x, y, z, vx, vy, vz, mass, color, isShip=false, claimId=null, owner='system') {
+    this.x = x; this.y = y; this.z = z;
+    this.vx = vx; this.vy = vy; this.vz = vz;
+    this.mass = mass;
+    this.color = color;
+    this.isShip = isShip;
+    this.claimId = claimId || Math.random().toString(36).slice(2, 8);
+    this.owner = owner;
+    this.order = null;
+    this.r = Math.max(4, Math.cbrt(mass) * 0.5);
   }
-})();
+}
+
+const bodies = [];
+function init() {
+  bodies.length = 0;
+  bodies.push(new Body(0, 0, 0, 0, 0, 0, 2000, '#ffaa33', false, 'star', 'system'));
+  bodies.push(new Body(180, 0, 20, 0, 0.6, 0.05, 80, '#4488ff', false, 'planet1', 'system'));
+  bodies.push(new Body(-200, 60, -30, 0.1, -0.45, 0.02, 45, '#44aa88', false, 'planet2', 'system'));
+  bodies.push(new Body(80, 70, 10, 0.2, 0.3, 0.05, 22, '#ff2222', true, 'claimA1', 'A'));
+  bodies.push(new Body(-90, -80, -15, -0.15, 0.22, -0.04, 18, '#22ff22', true, 'claimB1', 'B'));
+  selected = null;
+  epoch = 0;
+  deposits.length = 0;
+  totalWithdrawn = { A: 0, B: 0 };
+  camX = 0; camY = 0; camScale = 1.4;
+  rotX = 0.15; rotY = 0.2;
+  document.getElementById('checkpoint').textContent = 'No checkpoint yet';
+  updateDepInfo();
+  updateStatus();
+}
+init();
+
+function colorForOwner(owner) {
+  if (owner === 'A') return '#ff6666';
+  if (owner === 'B') return '#66ff66';
+  return '#888';
+}
+
+function applyOrders() {
+  for (const b of bodies) {
+    if (!b.isShip || !b.order) continue;
+    const dx = b.order.tx - b.x;
+    const dy = b.order.ty - b.y;
+    const dz = (b.order.tz || 0) - b.z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist < 15) {
+      b.vx *= 0.82; b.vy *= 0.82; b.vz *= 0.82;
+      if (Math.hypot(b.vx, b.vy, b.vz) < 0.08) {
+        b.order = null;
+        b.vx = b.vy = b.vz = 0;
+      }
+      continue;
+    }
+    const desired = Math.min(1.4, dist * 0.025);
+    const ux = dx / dist, uy = dy / dist, uz = dz / dist;
+    b.vx += (ux * desired - b.vx) * 0.12;
+    b.vy += (uy * desired - b.vy) * 0.12;
+    b.vz += (uz * desired - b.vz) * 0.12;
+  }
+}
+
+function step(n=1) {
+  for (let s = 0; s < n; s++) {
+    applyOrders();
+    for (let i = 0; i < bodies.length; i++) {
+      const a = bodies[i];
+      let ax = 0, ay = 0, az = 0;
+      for (let j = 0; j < bodies.length; j++) {
+        if (i === j) continue;
+        const b = bodies[j];
+        const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+        const d2 = dx*dx + dy*dy + dz*dz + 10;
+        const f = G * b.mass / d2;
+        const d = Math.sqrt(d2);
+        ax += f * dx / d;
+        ay += f * dy / d;
+        az += f * dz / d;
+      }
+      a.vx += ax * dt;
+      a.vy += ay * dt;
+      a.vz += az * dt;
+    }
+    for (const b of bodies) {
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.z += b.vz * dt;
+    }
+    // capture: larger captures smaller enemy
+    for (const a of bodies) {
+      if (!a.isShip) continue;
+      for (const b of bodies) {
+        if (a === b || !b.isShip || a.owner === b.owner) continue;
+        if (a.mass <= b.mass) continue;
+        const d = Math.hypot(a.x-b.x, a.y-b.y, a.z-b.z);
+        if (d < 25) {
+          const loserOwner = b.owner;
+          const loserId = b.claimId;
+          b.owner = a.owner;
+          b.color = colorForOwner(a.owner);
+          b.justCaptured = 45; // frames of pulse
+          a.justWon = 45;
+          captureFx.push({
+            x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2,
+            t: 40,
+            winner: a.claimId, loser: loserId,
+            winnerOwner: a.owner, loserOwner
+          });
+          captureBanner = {
+            text: `CAPTURE · ${a.owner} took ${loserOwner}'s ${loserId} (${a.mass.toFixed(1)} > mass)`,
+            until: performance.now() + 2800
+          };
+        }
+      }
+    }
+  }
+  updateStatus();
+}
+
+function eject(parent, dirX, dirY, dirZ) {
+  if (!parent || !parent.isShip || parent.mass < 4) return;
+  if (parent.owner !== localPlayer) return; // only eject your own
+  const ejectMass = Math.max(2, parent.mass * 0.25);
+  parent.mass -= ejectMass;
+  parent.r = Math.max(4, Math.cbrt(parent.mass) * 0.5);
+  const speed = 1.8;
+  const len = Math.hypot(dirX, dirY, dirZ) || 1;
+  const ux = dirX/len, uy = dirY/len, uz = dirZ/len;
+  const recoil = (ejectMass / parent.mass) * speed;
+  parent.vx -= ux * recoil;
+  parent.vy -= uy * recoil;
+  parent.vz -= uz * recoil;
+  const child = new Body(
+    parent.x + ux * 15,
+    parent.y + uy * 15,
+    parent.z + uz * 15,
+    parent.vx + ux * speed,
+    parent.vy + uy * speed,
+    parent.vz + uz * speed,
+    ejectMass,
+    colorForOwner(parent.owner),
+    true, null, parent.owner
+  );
+  bodies.push(child);
+  selected = child;
+  sendState();
+  updateStatus();
+}
+
+function makeCheckpoint() {
+  epoch++;
+  const claims = bodies.filter(b => b.isShip).map(b => ({
+    id: b.claimId,
+    owner: b.owner,
+    mass: Math.round(b.mass * 10) / 10,
+    x: Math.round(b.x),
+    y: Math.round(b.y),
+    z: Math.round(b.z)
+  }));
+  const ledger = deposits.map(d => ({
+    claimId: d.claimId, owner: d.owner, bch: d.bch, mass: d.mass, status: d.status
+  }));
+  const payload = { claims, ledger, totalWithdrawn };
+  const root = simpleHash(JSON.stringify(payload));
+  const cp = {
+    epoch,
+    stateRoot: root,
+    claims,
+    deposits: ledger,
+    totalWithdrawn: { ...totalWithdrawn },
+    note: 'On-chain checkpoint root (mock) — deposits/claims would settle on BCH CashTokens'
+  };
+  document.getElementById('checkpoint').textContent = JSON.stringify(cp, null, 2);
+  updateStatus();
+}
+
+function simpleHash(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return '0x' + (h >>> 0).toString(16).padStart(8, '0');
+}
+
+function rotate(x, y, z) {
+  const cy = Math.cos(rotY), sy = Math.sin(rotY);
+  const x1 = x * cy - z * sy;
+  const z1 = x * sy + z * cy;
+  const cx = Math.cos(rotX), sx = Math.sin(rotX);
+  const y1 = y * cx - z1 * sx;
+  const z2 = y * sx + z1 * cx;
+  return { x: x1, y: y1, z: z2 };
+}
+
+function worldToScreen(wx, wy, wz) {
+  const r = rotate(wx - camX, wy - camY, wz);
+  const perspective = 400 / (400 + r.z);
+  return {
+    x: W/2 + r.x * camScale * perspective,
+    y: H/2 + r.y * camScale * perspective,
+    z: r.z
+  };
+}
+function screenToWorld(sx, sy) {
+  const scx = W/2, scy = H/2;
+  const dx = (sx - scx) / camScale;
+  const dy = (sy - scy) / camScale;
+  const cosY = Math.cos(-rotY), sinY = Math.sin(-rotY);
+  const cosX = Math.cos(-rotX), sinX = Math.sin(-rotX);
+  let x = dx, y = dy, z = 0;
+  const y1 = y * cosX - z * sinX;
+  const z1 = y * sinX + z * cosX;
+  const x1 = x * cosY - z1 * sinY;
+  const z2 = x * sinY + z1 * cosY;
+  return { x: camX + x1, y: camY + y1, z: z2 };
+}
+
+function draw() {
+  ctx.fillStyle = '#00000a';
+  ctx.fillRect(0, 0, W, H);
+  const projected = bodies.map(b => ({ b, p: worldToScreen(b.x, b.y, b.z) }));
+  projected.sort((a, b) => b.p.z - a.p.z);
+
+  for (const { b, p } of projected) {
+    if (b.order) {
+      const t = worldToScreen(b.order.tx, b.order.ty, b.order.tz || 0);
+      ctx.strokeStyle = b.owner === 'A' ? '#ff5555' : '#55ff55';
+      ctx.setLineDash([6, 4]);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(t.x, t.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  // capture explosion rings (world-space)
+  for (let i = captureFx.length - 1; i >= 0; i--) {
+    const fx = captureFx[i];
+    fx.t--;
+    if (fx.t <= 0) { captureFx.splice(i, 1); continue; }
+    const fp = worldToScreen(fx.x, fx.y, fx.z);
+    const life = fx.t / 40;
+    const rad = (1 - life) * 50 * camScale + 10;
+    ctx.beginPath();
+    ctx.strokeStyle = fx.winnerOwner === 'A' ? `rgba(255,80,80,${life})` : `rgba(80,255,80,${life})`;
+    ctx.lineWidth = 3;
+    ctx.arc(fp.x, fp.y, rad, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.strokeStyle = fx.loserOwner === 'A' ? `rgba(255,80,80,${life * 0.5})` : `rgba(80,255,80,${life * 0.5})`;
+    ctx.lineWidth = 2;
+    ctx.arc(fp.x, fp.y, rad * 0.6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = `rgba(255,255,200,${life})`;
+    ctx.font = 'bold 13px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(fx.winnerOwner + ' wins', fp.x, fp.y - rad - 6);
+    ctx.fillStyle = `rgba(200,200,200,${life * 0.9})`;
+    ctx.font = '11px monospace';
+    ctx.fillText(fx.loserOwner + ' lost', fp.x, fp.y + rad + 14);
+    ctx.textAlign = 'left';
+  }
+
+  for (const { b, p } of projected) {
+    const persp = 400 / (400 + p.z);
+    const r = Math.max(3, b.r * camScale * 0.45 * persp);
+    // soft glow for ships (color = ownership, no white ring)
+    if (b.isShip) {
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 2.2);
+      g.addColorStop(0, b.color);
+      g.addColorStop(0.45, b.color);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.beginPath();
+      ctx.fillStyle = g;
+      ctx.arc(p.x, p.y, r * 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.fillStyle = b.color;
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    // selection: yellow ring only on selected
+    if (b === selected) {
+      ctx.beginPath();
+      ctx.strokeStyle = '#ffe566';
+      ctx.lineWidth = 2;
+      ctx.arc(p.x, p.y, r + 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // win/loss pulse
+    if (b.justWon > 0) {
+      b.justWon--;
+      ctx.beginPath();
+      ctx.strokeStyle = `rgba(255,255,100,${b.justWon / 45})`;
+      ctx.lineWidth = 3;
+      ctx.arc(p.x, p.y, r + 8 + (45 - b.justWon) * 0.3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (b.justCaptured > 0) {
+      b.justCaptured--;
+      ctx.beginPath();
+      ctx.strokeStyle = `rgba(255,255,255,${b.justCaptured / 45})`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.arc(p.x, p.y, r + 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (b.isShip) {
+      ctx.fillStyle = b.owner === 'A' ? '#ffaaaa' : '#aaffaa';
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText(b.owner, p.x + r + 4, p.y - r);
+      if (b === selected) {
+        const bch = claimBchValue(b);
+        ctx.fillStyle = '#ffcc66';
+        ctx.font = 'bold 12px monospace';
+        ctx.fillText(bch.toFixed(3) + ' BCH', p.x + r + 4, p.y - r + 14);
+      }
+    }
+  }
+
+  // top banner for capture events
+  if (captureBanner && performance.now() < captureBanner.until) {
+    const alpha = Math.min(1, (captureBanner.until - performance.now()) / 600);
+    ctx.fillStyle = `rgba(0,0,0,${0.75 * alpha})`;
+    ctx.fillRect(W / 2 - 220, 16, 440, 36);
+    ctx.strokeStyle = `rgba(255,200,80,${alpha})`;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(W / 2 - 220, 16, 440, 36);
+    ctx.fillStyle = `rgba(255,230,150,${alpha})`;
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(captureBanner.text, W / 2, 40);
+    ctx.textAlign = 'left';
+  } else {
+    captureBanner = null;
+  }
+}
+
+function claimBchValue(b) {
+  if (!b || !b.isShip) return 0;
+  const dep = deposits.find(d => d.claimId === b.claimId && d.status === 'active');
+  if (dep && dep.mass > 0) return dep.bch * (b.mass / dep.mass);
+  return b.mass / MASS_PER_BCH;
+}
+
+function updateSelInfo() {
+  const el = document.getElementById('selInfo');
+  if (!el) return;
+  if (!selected || !selected.isShip) {
+    el.innerHTML = 'Click a ship (A red / B green) to see its <b>BCH value</b>.';
+    return;
+  }
+  const bch = claimBchValue(selected);
+  const dep = deposits.find(d => d.claimId === selected.claimId);
+  const onchain = dep && dep.onchain;
+  const yours = selected.owner === localPlayer;
+  el.innerHTML =
+    `<span style="color:${selected.owner==='A'?'#f66':'#6f6'}">Player ${selected.owner}</span> · <b>${selected.claimId}</b><br>` +
+    `Mass: <b>${selected.mass.toFixed(2)}</b> · Value: <b style="color:#fc6">${bch.toFixed(4)} BCH</b><br>` +
+    (onchain
+      ? `On-chain: <span style="color:#8cf">${onchain.txid.slice(0,12)}…:${onchain.vout}</span> (${onchain.sats} sats)`
+      : (dep ? 'Source: mock deposit' : 'Source: free / ejected mass')) +
+    `<br>${yours ? '<span style="color:#8f8">Yours — order, eject, withdraw, or redeem</span>' : '<span style="color:#f88">Enemy — capture if you are larger</span>'}`;
+}
+
+function updateStatus() {
+  const aMass = bodies.filter(b => b.owner === 'A').reduce((s, b) => s + b.mass, 0);
+  const bMass = bodies.filter(b => b.owner === 'B').reduce((s, b) => s + b.mass, 0);
+  const aBch = aMass / MASS_PER_BCH;
+  const bBch = bMass / MASS_PER_BCH;
+  let sel = 'none';
+  if (selected && selected.isShip) {
+    sel = `${selected.claimId} ${claimBchValue(selected).toFixed(3)} BCH`;
+  }
+  document.getElementById('status').textContent =
+    `LIVE | you:${localPlayer} | A:${aMass.toFixed(1)} (${aBch.toFixed(2)} BCH) B:${bMass.toFixed(1)} (${bBch.toFixed(2)} BCH) | sel: ${sel}`;
+  updateSelInfo();
+}
+
+function setNetStatus(msg) {
+  document.getElementById('netStatus').textContent = msg;
+}
+
+// ---- WebRTC via PeerJS ----
+function serializeBodies() {
+  return bodies.map(b => ({
+    x: b.x, y: b.y, z: b.z,
+    vx: b.vx, vy: b.vy, vz: b.vz,
+    mass: b.mass, color: b.color, isShip: b.isShip,
+    claimId: b.claimId, owner: b.owner,
+    order: b.order ? { ...b.order } : null,
+    r: b.r
+  }));
+}
+
+function applyRemoteState(data) {
+  if (!data || !data.bodies) return;
+  // Host is authoritative for physics; guest applies host snapshot.
+  if (!isHost) {
+    bodies.length = 0;
+    for (const s of data.bodies) {
+      const b = new Body(s.x, s.y, s.z, s.vx, s.vy, s.vz, s.mass, s.color, s.isShip, s.claimId, s.owner);
+      b.order = s.order;
+      b.r = s.r;
+      bodies.push(b);
+    }
+    if (typeof data.epoch === 'number') epoch = data.epoch;
+    if (typeof data.running === 'boolean') running = data.running;
+    if (Array.isArray(data.deposits)) {
+      deposits.length = 0;
+      for (const d of data.deposits) deposits.push({ ...d });
+    }
+    if (data.totalWithdrawn) totalWithdrawn = { A: 0, B: 0, ...data.totalWithdrawn };
+    updateDepInfo();
+    updateStatus();
+  }
+}
+
+function sendState(extra = {}) {
+  if (!conn || !conn.open) return;
+  const msg = {
+    type: 'state',
+    from: localPlayer,
+    bodies: serializeBodies(),
+    epoch,
+    running,
+    deposits: deposits.map(d => ({ ...d })),
+    totalWithdrawn: { ...totalWithdrawn },
+    ...extra
+  };
+  try { conn.send(msg); } catch (e) { console.warn(e); }
+}
+
+function sendOrder(claimId, order) {
+  if (!conn || !conn.open) return;
+  try {
+    conn.send({ type: 'order', from: localPlayer, claimId, order });
+  } catch (e) { console.warn(e); }
+}
+
+function sendEject(claimId, dir) {
+  if (!conn || !conn.open) return;
+  try {
+    conn.send({ type: 'eject', from: localPlayer, claimId, dir });
+  } catch (e) { console.warn(e); }
+}
+
+function handleMessage(data) {
+  if (!data || !data.type) return;
+  if (data.from === localPlayer) return;
+
+  if (data.type === 'state') {
+    applyRemoteState(data);
+  } else if (data.type === 'order' && isHost) {
+    const b = bodies.find(x => x.claimId === data.claimId && x.owner === data.from);
+    if (b && data.order) {
+      b.order = data.order;
+      sendState();
+    }
+  } else if (data.type === 'eject' && isHost) {
+    const b = bodies.find(x => x.claimId === data.claimId && x.owner === data.from);
+    if (b && data.dir) {
+      eject(b, data.dir.x, data.dir.y, data.dir.z || 0);
+      sendState();
+    }
+  } else if (data.type === 'deposit' && isHost) {
+    if (data.from === 'A' || data.from === 'B') {
+      spawnDeposit(data.from, data.bch);
+      sendState();
+    }
+  } else if (data.type === 'onchainClaim' && isHost) {
+    if ((data.from === 'A' || data.from === 'B') && data.txid != null) {
+      const ok = applyOnchainClaim(data.from, data.txid, data.vout, data.sats, data.treasury);
+      if (ok) sendState();
+    }
+  } else if (data.type === 'withdraw' && isHost) {
+    if (data.from === 'A' || data.from === 'B') {
+      withdrawClaim(data.claimId, data.from);
+      sendState();
+    }
+  } else if (data.type === 'hello') {
+    if (isHost) sendState();
+  } else if (data.type === 'reset' && isHost) {
+    init();
+    sendState();
+  }
+}
+
+function wireConn(c) {
+  conn = c;
+  conn.on('open', () => {
+    setNetStatus(isHost ? `Host · room ${roomId} · peer connected` : `Joined · room ${roomId}`);
+    conn.send({ type: 'hello', from: localPlayer });
+    if (isHost) sendState();
+  });
+  conn.on('data', handleMessage);
+  conn.on('close', () => {
+    setNetStatus(isHost ? `Host · room ${roomId} · peer left` : 'Disconnected');
+    conn = null;
+  });
+  conn.on('error', err => {
+    setNetStatus('Error: ' + (err.message || err));
+  });
+}
+
+function hostRoom() {
+  if (peer) try { peer.destroy(); } catch (_) {}
+  isHost = true;
+  localPlayer = 'A';
+  roomId = 'om-' + Math.random().toString(36).slice(2, 8);
+  document.getElementById('roomInput').value = roomId;
+  peer = new Peer(roomId);
+  peer.on('open', id => {
+    setNetStatus(`Host · room ${id} · waiting for guest…`);
+  });
+  peer.on('connection', c => {
+    wireConn(c);
+  });
+  peer.on('error', err => {
+    setNetStatus('Host error: ' + (err.type || err.message || err));
+  });
+  updateStatus();
+}
+
+function joinRoom() {
+  const id = (document.getElementById('roomInput').value || '').trim();
+  if (!id) {
+    setNetStatus('Enter a room id first');
+    return;
+  }
+  if (peer) try { peer.destroy(); } catch (_) {}
+  isHost = false;
+  localPlayer = 'B';
+  roomId = id;
+  peer = new Peer();
+  peer.on('open', () => {
+    setNetStatus(`Connecting to ${id}…`);
+    const c = peer.connect(id, { reliable: true });
+    wireConn(c);
+  });
+  peer.on('error', err => {
+    setNetStatus('Join error: ' + (err.type || err.message || err));
+  });
+  updateStatus();
+}
+
+document.getElementById('hostBtn').onclick = hostRoom;
+document.getElementById('joinBtn').onclick = joinRoom;
+
+let last = 0;
+function loop(t) {
+  if (running && t - last > 25) {
+    // Only host advances physics when connected; solo always runs
+    if (!conn || isHost) step(1);
+    last = t;
+  }
+  if (conn && conn.open && isHost && t - lastSync > SYNC_MS) {
+    sendState();
+    lastSync = t;
+  }
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+document.getElementById('pause').onclick = () => {
+  running = !running;
+  updateStatus();
+  if (isHost) sendState();
+};
+document.getElementById('step').onclick = () => {
+  if (!conn || isHost) step(4);
+  if (isHost) sendState();
+};
+document.getElementById('checkpoint').onclick = makeCheckpoint;
+document.getElementById('reset').onclick = () => {
+  if (conn && !isHost) {
+    try { conn.send({ type: 'reset', from: localPlayer }); } catch (_) {}
+  } else {
+    init();
+    if (isHost) sendState();
+  }
+};
+
+const seenOnchain = new Set(); // txid:vout already claimed
+
+function setChainStatus(msg) {
+  const el = document.getElementById('chainStatus');
+  if (el) el.textContent = msg;
+}
+
+function normalizeAddr(a) {
+  return (a || '').trim().toLowerCase().replace(/^bitcoincash:/, 'bitcoincash:').replace(/^bchtest:/, 'bchtest:');
+}
+
+function addrsMatch(a, b) {
+  if (!a || !b) return false;
+  const x = normalizeAddr(a), y = normalizeAddr(b);
+  if (x === y) return true;
+  // compare without prefix
+  const strip = s => s.replace(/^(bitcoincash:|bchtest:|bchreg:)/, '');
+  return strip(x) === strip(y);
+}
+
+async function fetchBchTx(txid) {
+  txid = (txid || '').trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(txid)) throw new Error('txid must be 64 hex chars');
+  // Blockchair public API
+  const url = 'https://api.blockchair.com/bitcoin-cash/dashboards/transaction/' + txid;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('Blockchair HTTP ' + res.status);
+  const json = await res.json();
+  const entry = json.data && json.data[txid];
+  if (!entry || !entry.outputs) throw new Error('tx not found on BCH mainnet (Blockchair)');
+  return entry;
+}
+
+async function claimOnchain() {
+  const treasury = document.getElementById('treasuryAddr').value.trim();
+  const txid = document.getElementById('claimTxid').value.trim();
+  if (!treasury) {
+    setChainStatus('Set treasury CashAddr first');
+    return;
+  }
+  if (!txid) {
+    setChainStatus('Paste the payment txid');
+    return;
+  }
+  setChainStatus('Fetching tx…');
+  try {
+    const entry = await fetchBchTx(txid);
+    const outputs = entry.outputs || [];
+    let claimed = 0;
+    for (let i = 0; i < outputs.length; i++) {
+      const o = outputs[i];
+      const key = txid + ':' + i;
+      if (seenOnchain.has(key)) continue;
+      // Blockchair uses recipient field
+      const recip = o.recipient || o.address || '';
+      if (!addrsMatch(recip, treasury)) continue;
+      const sats = Number(o.value) || 0;
+      if (sats <= 0) continue;
+      const bch = sats / 1e8;
+      const owner = localPlayer;
+      // multiplayer: guest asks host
+      if (conn && !isHost) {
+        try {
+          conn.send({ type: 'onchainClaim', from: owner, txid, vout: i, sats, treasury });
+          setChainStatus('Sent claim to host for ' + key);
+        } catch (e) {
+          setChainStatus('Send failed: ' + e.message);
+        }
+        continue;
+      }
+      if (applyOnchainClaim(owner, txid, i, sats, treasury)) claimed++;
+    }
+    if (claimed === 0 && !(conn && !isHost)) {
+      setChainStatus('No new outputs to treasury in that tx (wrong addr, already claimed, or testnet vs mainnet)');
+    } else if (claimed > 0) {
+      setChainStatus('Claimed ' + claimed + ' output(s) from ' + txid.slice(0, 12) + '…');
+      if (isHost) sendState();
+    }
+  } catch (e) {
+    setChainStatus('Error: ' + (e.message || e));
+  }
+}
+
+function applyOnchainClaim(owner, txid, vout, sats, treasury) {
+  const key = txid + ':' + vout;
+  if (seenOnchain.has(key)) return false;
+  seenOnchain.add(key);
+  const bch = sats / 1e8;
+  const mass = Math.round(bch * MASS_PER_BCH * 10) / 10;
+  const claimId = 'onchain-' + txid.slice(0, 8) + '-' + vout;
+  const angle = Math.random() * Math.PI * 2;
+  const rad = 60 + Math.random() * 100;
+  const body = new Body(
+    Math.cos(angle) * rad, Math.sin(angle) * rad, (Math.random()-0.5)*40,
+    (Math.random()-0.5)*0.2, (Math.random()-0.5)*0.2, 0,
+    Math.max(0.5, mass), colorForOwner(owner), true, claimId, owner
+  );
+  bodies.push(body);
+  deposits.push({
+    claimId, owner, bch, mass: body.mass, status: 'active', ts: Date.now(),
+    onchain: { txid, vout, sats, treasury }, cashtoken: { path: 'ClaimRedemption', commitment: 'sats_be||ownerPkHash', status: 'pending_mint' }
+  });
+  updateDepInfo();
+  updateStatus();
+  return true;
+}
+
+function spawnDeposit(owner, bch) {
+  bch = Math.max(0.01, Number(bch) || 1);
+  const mass = Math.round(bch * MASS_PER_BCH * 10) / 10;
+  const claimId = 'dep-' + Math.random().toString(36).slice(2, 9);
+  const angle = Math.random() * Math.PI * 2;
+  const rad = 60 + Math.random() * 100;
+  const x = Math.cos(angle) * rad;
+  const y = Math.sin(angle) * rad;
+  const z = (Math.random() - 0.5) * 40;
+  const color = colorForOwner(owner);
+  const body = new Body(x, y, z, (Math.random()-0.5)*0.2, (Math.random()-0.5)*0.2, 0, mass, color, true, claimId, owner);
+  bodies.push(body);
+  deposits.push({ claimId, owner, bch, mass, status: 'active', ts: Date.now() });
+  updateDepInfo();
+  updateStatus();
+  return body;
+}
+
+function updateDepInfo() {
+  const active = deposits.filter(d => d.status === 'active');
+  const aBch = active.filter(d => d.owner === 'A').reduce((s, d) => s + d.bch, 0);
+  const bBch = active.filter(d => d.owner === 'B').reduce((s, d) => s + d.bch, 0);
+  const el = document.getElementById('depInfo');
+  if (el) {
+    el.innerHTML = `Rate: <b>${MASS_PER_BCH} mass = 1 BCH</b><br>` +
+      `In play — A: <b>${aBch.toFixed(3)} BCH</b> · B: <b>${bBch.toFixed(3)} BCH</b><br>` +
+      `Withdrawn — A: ${totalWithdrawn.A.toFixed(3)} · B: ${totalWithdrawn.B.toFixed(3)} BCH`;
+  }
+}
+
+function doDeposit() {
+  const amount = parseFloat(document.getElementById('depAmount').value) || 1;
+  const owner = localPlayer;
+  if (conn && !isHost) {
+    try {
+      conn.send({ type: 'deposit', from: owner, bch: amount });
+    } catch (e) { console.warn(e); }
+    return;
+  }
+  spawnDeposit(owner, amount);
+  if (isHost) sendState({ deposits, totalWithdrawn });
+}
+
+function doWithdraw() {
+  if (!selected || !selected.isShip) {
+    alert('Select one of your mass claims first');
+    return;
+  }
+  if (selected.owner !== localPlayer) {
+    alert('You can only withdraw your own claims');
+    return;
+  }
+  if (conn && !isHost) {
+    try {
+      conn.send({ type: 'withdraw', from: localPlayer, claimId: selected.claimId });
+    } catch (e) { console.warn(e); }
+    return;
+  }
+  withdrawClaim(selected.claimId, localPlayer);
+}
+
+function withdrawClaim(claimId, owner) {
+  const idx = bodies.findIndex(b => b.claimId === claimId && b.isShip);
+  if (idx < 0) return false;
+  const b = bodies[idx];
+  if (b.owner !== owner) return false;
+  // value from ledger, or approximate from mass
+  let dep = deposits.find(d => d.claimId === claimId && d.status === 'active');
+  let bch = dep ? dep.bch : (b.mass / MASS_PER_BCH);
+  // if mass was split by eject, scale value by remaining mass ratio
+  if (dep && dep.mass > 0) bch = dep.bch * (b.mass / dep.mass);
+  bch = Math.max(0, Math.round(bch * 100) / 100);
+  if (dep) dep.status = 'withdrawn';
+  bodies.splice(idx, 1);
+  if (selected && selected.claimId === claimId) selected = null;
+  totalWithdrawn[owner] = (totalWithdrawn[owner] || 0) + bch;
+  updateDepInfo();
+  updateStatus();
+  if (isHost) sendState({ deposits, totalWithdrawn });
+  return true;
+}
+
+
+function cashAddrToPkHashPlaceholder(addr) {
+  // Full cashaddr decode needs lib; store address and note wallet must resolve pkHash
+  return (addr || '').trim();
+}
+
+function buildRedeemIntent(claimBody) {
+  const dep = deposits.find(d => d.claimId === claimBody.claimId);
+  const ownerAddr = document.getElementById('ownerCashAddr').value.trim();
+  if (!ownerAddr) {
+    setChainStatus('Set your cashaddr for redeem payout');
+    return null;
+  }
+  const sats = dep && dep.onchain ? dep.onchain.sats : Math.round((dep ? dep.bch : claimBody.mass / MASS_PER_BCH) * 1e8);
+  const intent = {
+    type: 'orbital-mass-cashtoken-redeem-v1',
+    contract: 'ClaimRedemption.cash',
+    function: 'redeem',
+    claimId: claimBody.claimId,
+    owner: claimBody.owner,
+    payoutCashAddr: ownerAddr,
+    sats,
+    mass: claimBody.mass,
+    onchain: dep && dep.onchain ? { ...dep.onchain } : null,
+    commitmentLayout: 'uint64_BE(sats) || ownerPkHash(20) = 28 bytes',
+    note: 'Wallet/operator builds tx: burn claim NFT UTXO, single P2PKH output to ownerPkHash for sats. See contracts/ClaimRedemption.cash'
+  };
+  return intent;
+}
+
+function doRedeemBuild() {
+  if (!selected || !selected.isShip) {
+    setChainStatus('Select a mass claim first');
+    return;
+  }
+  if (selected.owner !== localPlayer) {
+    setChainStatus('Only the current owner can redeem');
+    return;
+  }
+  const intent = buildRedeemIntent(selected);
+  if (!intent) return;
+  document.getElementById('checkpoint').textContent = JSON.stringify(intent, null, 2);
+  setChainStatus('Redeem intent ready — hand to CashToken wallet / operator (NFT burn + payout)');
+  // also mark withdraw path if host
+  if (!conn || isHost) {
+    // keep mass until chain confirms; intent is the on-chain action package
+  } else {
+    try { conn.send({ type: 'redeemIntent', from: localPlayer, intent }); } catch (_) {}
+  }
+}
+
+document.getElementById('depositBtn').onclick = doDeposit;
+document.getElementById('claimOnchainBtn').onclick = claimOnchain;
+document.getElementById('redeemBtn').onclick = doRedeemBuild;
+document.getElementById('withdrawBtn').onclick = doWithdraw;
+
+
+// When guest sends state, host can merge unknown ships owned by guest
+const _origHandle = handleMessage;
+handleMessage = function(data) {
+  if (data && data.type === 'state' && isHost && data.from === 'B') {
+    // merge guest-owned ships that host doesn't have
+    const known = new Set(bodies.map(b => b.claimId));
+    for (const s of data.bodies || []) {
+      if (s.owner === 'B' && s.isShip && !known.has(s.claimId)) {
+        const b = new Body(s.x, s.y, s.z, s.vx, s.vy, s.vz, s.mass, s.color, true, s.claimId, 'B');
+        b.order = s.order;
+        bodies.push(b);
+      }
+      // apply guest orders on their ships
+      if (s.owner === 'B' && s.isShip) {
+        const local = bodies.find(x => x.claimId === s.claimId);
+        if (local) {
+          local.order = s.order;
+          // do not overwrite positions from guest (host owns physics)
+        }
+      }
+    }
+    sendState();
+    updateStatus();
+    return;
+  }
+  _origHandle(data);
+};
+
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.12 : 0.89;
+  camScale = Math.max(0.15, Math.min(10, camScale * factor));
+  updateStatus();
+}, { passive: false });
+
+canvas.addEventListener('mousedown', e => {
+  if (e.button === 2 && selected && selected.isShip) {
+    e.preventDefault();
+    if (selected.owner !== localPlayer) return;
+    const w = screenToWorld(e.clientX, e.clientY);
+    const dir = { x: w.x - selected.x, y: w.y - selected.y, z: (w.z||0) - selected.z };
+    if (conn && !isHost) {
+      sendEject(selected.claimId, dir);
+    } else {
+      eject(selected, dir.x, dir.y, dir.z);
+    }
+    return;
+  }
+  if (e.button !== 0) return;
+  if (e.shiftKey) {
+    rotating = true;
+    lastMX = e.clientX; lastMY = e.clientY;
+    return;
+  }
+  if (e.ctrlKey || e.metaKey) {
+    dragging = true;
+    lastMX = e.clientX; lastMY = e.clientY;
+    return;
+  }
+  const w = screenToWorld(e.clientX, e.clientY);
+  let hit = null, best = 35 / camScale;
+  for (const b of bodies) {
+    if (!b.isShip) continue;
+    const d = Math.hypot(b.x - w.x, b.y - w.y);
+    if (d < best) { best = d; hit = b; }
+  }
+  if (hit) {
+    selected = hit;
+    updateStatus();
+    return;
+  }
+  if (selected && selected.isShip && selected.owner === localPlayer) {
+    const order = { tx: w.x, ty: w.y, tz: 0 };
+    selected.order = order;
+    if (conn && !isHost) sendOrder(selected.claimId, order);
+    else if (isHost) sendState();
+    return;
+  }
+  dragging = true;
+  lastMX = e.clientX; lastMY = e.clientY;
+});
+canvas.addEventListener('mousemove', e => {
+  if (rotating) {
+    rotY += (e.clientX - lastMX) * 0.008;
+    rotX += (e.clientY - lastMY) * 0.008;
+    rotX = Math.max(-1.4, Math.min(1.4, rotX));
+    lastMX = e.clientX; lastMY = e.clientY;
+    updateStatus();
+    return;
+  }
+  if (!dragging) return;
+  camX -= (e.clientX - lastMX) / camScale;
+  camY -= (e.clientY - lastMY) / camScale;
+  lastMX = e.clientX; lastMY = e.clientY;
+});
+canvas.addEventListener('mouseup', () => { dragging = false; rotating = false; });
+canvas.addEventListener('mouseleave', () => { dragging = false; rotating = false; });
+
+canvas.addEventListener('touchstart', e => {
+  if (e.touches.length === 2) {
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    pinchDist = Math.hypot(dx, dy);
+    rotating = true;
+  } else if (e.touches.length === 1) {
+    const t = e.touches[0];
+    const w = screenToWorld(t.clientX, t.clientY);
+    let hit = null, best = 45 / camScale;
+    for (const b of bodies) {
+      if (!b.isShip) continue;
+      const d = Math.hypot(b.x - w.x, b.y - w.y);
+      if (d < best) { best = d; hit = b; }
+    }
+    if (hit) {
+      selected = hit;
+      updateStatus();
+    } else if (selected && selected.isShip && selected.owner === localPlayer) {
+      const order = { tx: w.x, ty: w.y, tz: 0 };
+      selected.order = order;
+      if (conn && !isHost) sendOrder(selected.claimId, order);
+    } else {
+      dragging = true;
+      lastMX = t.clientX; lastMY = t.clientY;
+    }
+  }
+}, { passive: false });
+canvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  if (e.touches.length === 2 && pinchDist > 0) {
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    const dist = Math.hypot(dx, dy);
+    camScale = Math.max(0.15, Math.min(10, camScale * (dist / pinchDist)));
+    pinchDist = dist;
+    const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+    const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+    rotY += (midX - lastMX) * 0.005;
+    rotX += (midY - lastMY) * 0.005;
+    lastMX = midX; lastMY = midY;
+    updateStatus();
+  } else if (e.touches.length === 1 && dragging) {
+    const t = e.touches[0];
+    camX -= (t.clientX - lastMX) / camScale;
+    camY -= (t.clientY - lastMY) / camScale;
+    lastMX = t.clientX; lastMY = t.clientY;
+  }
+}, { passive: false });
+canvas.addEventListener('touchend', () => { dragging = false; rotating = false; pinchDist = 0; });
 </script>
-</body></html>
+</body>
+</html>
