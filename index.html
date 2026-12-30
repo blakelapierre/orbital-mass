@@ -62,7 +62,7 @@
   </details>
 </div>
 <div id="checkpoint" style="display:none">No checkpoint yet</div>
-<div id="info">Click mass → target · RMB eject · V velocity · G gravity · larger captures · Deposit · Mine · Withdraw</div>
+<div id="info">Click mass → target · RMB eject · V/G vectors · large masses shed free debris · capture free · Deposit · Mine</div>
 <canvas id="c"></canvas>
 <script>
 const canvas = document.getElementById('c');
@@ -94,7 +94,10 @@ const deposits = []; // { claimId, owner, bch, mass, status: 'active'|'withdrawn
 let totalWithdrawn = { A: 0, B: 0 };
 
 // --- Open mining / sim verification ---
-const MINER_CUT = 0.05;          // 5% of each deposit → BCH reward pool
+const MINER_CUT = 0.05;
+const SHED_START = 28;       // mass above this begins radiating free debris
+const SHED_RATE = 0.012;     // base fraction of excess mass shed per tick
+          // 5% of each deposit → BCH reward pool
 const ORB_PER_BLOCK = 10;        // mock mine-token (ORB) per accepted block
 const TICKS_PER_BLOCK = 40;      // physics ticks sealed per mine
 let rewardPoolBch = 0;           // locked BCH for miners
@@ -159,6 +162,7 @@ init();
 function colorForOwner(owner) {
   if (owner === 'A') return '#ff6666';
   if (owner === 'B') return '#66ff66';
+  if (owner === 'free') return '#c8c8d8';
   return '#888';
 }
 
@@ -225,8 +229,8 @@ function step(n=1) {
         const contact = a.r + b.r;
         if (d >= contact) continue;
 
-        if (a.owner === b.owner) {
-          // merge: keep heavier (or a), conserve mass + momentum
+        if (a.owner === b.owner && (a.owner === 'A' || a.owner === 'B' || a.owner === 'free')) {
+          // merge same owner (players or free debris), conserve mass + momentum
           const keep = a.mass >= b.mass ? a : b;
           const eat = keep === a ? b : a;
           const m0 = keep.mass, m1 = eat.mass, m = m0 + m1;
@@ -267,10 +271,17 @@ function step(n=1) {
           continue;
         }
 
-        // enemy: larger captures smaller (ownership only; both bodies remain)
+        // enemy / free debris: larger player takes smaller (not free taking players)
         const big = a.mass >= b.mass ? a : b;
         const small = big === a ? b : a;
         if (big.mass <= small.mass) continue;
+        if (big.owner === 'free') continue; // debris does not capture
+        if (small.owner === 'free' || (a.owner !== b.owner && big.owner !== 'free')) {
+          /* ok */
+        } else {
+          continue;
+        }
+        if (small.owner === big.owner) continue;
         const loserOwner = small.owner;
         const loserId = small.claimId;
         small.owner = big.owner;
@@ -301,10 +312,71 @@ function step(n=1) {
         if (toRemove.has(bodies[i])) bodies.splice(i, 1);
       }
     }
+    // large masses shed free debris (anti-whale); others can capture it
+    shedFromLargeMasses();
     ticksInBlock++;
   }
   updateStatus();
   updateMineInfo();
+}
+
+
+/** Oversized claims radiate free mass others can capture (prevents deposit domination). */
+function shedFromLargeMasses() {
+  const list = bodies.filter(b => b.isShip && (b.owner === 'A' || b.owner === 'B'));
+  for (const parent of list) {
+    if (parent.mass <= SHED_START) continue;
+    const excess = parent.mass - SHED_START;
+    // shed scales up with size: larger → more fragments
+    let shed = excess * SHED_RATE * (1 + excess / SHED_START);
+    shed = Math.min(shed, parent.mass * 0.06, parent.mass - 4);
+    if (shed < 0.8) continue;
+    // split into 1–3 small free pieces
+    const n = shed > 6 ? 3 : shed > 3 ? 2 : 1;
+    const each = shed / n;
+    for (let i = 0; i < n; i++) {
+      if (parent.mass - each < 4) break;
+      const ang = Math.random() * Math.PI * 2;
+      const elev = (Math.random() - 0.5) * 0.8;
+      const ux = Math.cos(ang) * Math.cos(elev);
+      const uy = Math.sin(ang) * Math.cos(elev);
+      const uz = Math.sin(elev);
+      spawnFreeDebris(parent, each, ux, uy, uz);
+    }
+  }
+}
+
+function spawnFreeDebris(parent, pieceMass, ux, uy, uz) {
+  pieceMass = Math.max(0.5, pieceMass);
+  if (parent.mass - pieceMass < 3) return;
+  parent.mass -= pieceMass;
+  parent.r = Math.max(4, Math.cbrt(parent.mass) * 0.5);
+  const speed = 1.2 + Math.random() * 0.8;
+  const recoil = (pieceMass / Math.max(parent.mass, 1)) * speed;
+  parent.vx -= ux * recoil;
+  parent.vy -= uy * recoil;
+  parent.vz -= uz * recoil;
+  const child = new Body(
+    parent.x + ux * (parent.r + 2),
+    parent.y + uy * (parent.r + 2),
+    parent.z + uz * (parent.r + 2),
+    parent.vx + ux * speed,
+    parent.vy + uy * speed,
+    parent.vz + uz * speed,
+    pieceMass,
+    colorForOwner('free'),
+    true,
+    'free-' + Math.random().toString(36).slice(2, 7),
+    'free'
+  );
+  bodies.push(child);
+  // reduce linked deposit mass proportionally if any
+  const dep = deposits.find(d => d.claimId === parent.claimId && d.status === 'active');
+  if (dep && dep.mass > 0) {
+    const ratio = pieceMass / (dep.mass + pieceMass);
+    dep.bch = Math.max(0, (dep.bch || 0) * (1 - ratio));
+    dep.mass = parent.mass;
+  }
 }
 
 function eject(parent, dirX, dirY, dirZ) {
@@ -660,9 +732,9 @@ function draw() {
       ctx.setLineDash([]);
     }
     if (b.isShip) {
-      ctx.fillStyle = b.owner === 'A' ? '#ffaaaa' : '#aaffaa';
+      ctx.fillStyle = b.owner === 'A' ? '#ffaaaa' : b.owner === 'B' ? '#aaffaa' : '#ddd';
       ctx.font = 'bold 11px monospace';
-      ctx.fillText(b.owner, p.x + r + 4, p.y - r);
+      ctx.fillText(b.owner === 'free' ? '·' : b.owner, p.x + r + 4, p.y - r);
       if (b === selected) {
         const bch = claimBchValue(b);
         ctx.fillStyle = '#ffcc66';
