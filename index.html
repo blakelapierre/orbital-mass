@@ -211,8 +211,7 @@ function step(n=1) {
       b.y += b.vy * dt;
       b.z += b.vz * dt;
     }
-    // same-owner merge + enemy capture
-    const MERGE_R = 25;
+    // same-owner merge + enemy capture (range = visual radii in world units)
     const toRemove = new Set();
     const ships = bodies.filter(b => b.isShip);
     for (let i = 0; i < ships.length; i++) {
@@ -222,7 +221,9 @@ function step(n=1) {
         const b = ships[j];
         if (toRemove.has(b)) continue;
         const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-        if (d >= MERGE_R) continue;
+        // match drawn spheres: radius is body.r (see draw: r ~ b.r * scale)
+        const contact = a.r + b.r;
+        if (d >= contact) continue;
 
         if (a.owner === b.owner) {
           // merge: keep heavier (or a), conserve mass + momentum
