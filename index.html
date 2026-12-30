@@ -62,7 +62,7 @@
   </details>
 </div>
 <div id="checkpoint" style="display:none">No checkpoint yet</div>
-<div id="info">Click mass → target · RMB eject · V/G vectors · large masses shed free debris · capture free · Deposit · Mine</div>
+<div id="info">Click mass → target · click free debris to absorb · RMB eject · V/G · large masses shed · Deposit · Mine</div>
 <canvas id="c"></canvas>
 <script>
 const canvas = document.getElementById('c');
@@ -282,16 +282,49 @@ function step(n=1) {
           continue;
         }
 
-        // enemy / free debris: larger player takes smaller (not free taking players)
+        // enemy ships: larger auto-captures smaller on contact
+        // free debris: only if capturer is actively targeting it (order near debris)
         const big = a.mass >= b.mass ? a : b;
         const small = big === a ? b : a;
         if (big.mass <= small.mass) continue;
-        if (big.owner === 'free') continue; // debris does not capture
-        if (small.owner === 'free' && (small.immuneTicks|0) > 0) continue; // still flying out
-        // shedder never reabsorbs own free debris (anti-whale stays in field)
-        if (small.owner === 'free' && small.shedFrom && small.shedFrom === big.claimId) continue;
-        if (small.owner !== 'free' && a.owner === b.owner) continue;
+        if (big.owner === 'free') continue;
+        if (big.owner !== 'A' && big.owner !== 'B') continue;
         if (small.owner === big.owner) continue;
+        if (small.owner === 'free') {
+          if ((small.immuneTicks|0) > 0) continue;
+          // must be actively trying to capture: order target near this debris
+          if (!big.order) continue;
+          const od = Math.hypot(
+            big.order.tx - small.x,
+            big.order.ty - small.y,
+            (big.order.tz || 0) - small.z
+          );
+          if (od > small.r + big.r + 12) continue;
+          // absorb free into big (merge mass), remove free body
+          const m0 = big.mass, m1 = small.mass, m = m0 + m1;
+          big.vx = (m0 * big.vx + m1 * small.vx) / m;
+          big.vy = (m0 * big.vy + m1 * small.vy) / m;
+          big.vz = (m0 * big.vz + m1 * small.vz) / m;
+          big.mass = m;
+          big.r = Math.max(4, Math.cbrt(m) * 0.5);
+          big.justWon = 45;
+          toRemove.add(small);
+          if (selected === small) selected = big;
+          const dep = deposits.find(d => d.claimId === big.claimId && d.status === 'active');
+          if (dep) dep.mass = big.mass;
+          captureFx.push({
+            x: (big.x + small.x) / 2, y: (big.y + small.y) / 2, z: (big.z + small.z) / 2,
+            t: 35,
+            winner: big.claimId, loser: small.claimId,
+            winnerOwner: big.owner, loserOwner: 'free'
+          });
+          captureBanner = {
+            text: `ABSORB · ${big.owner} claimed free debris → mass ${big.mass.toFixed(2)}`,
+            until: performance.now() + 2000
+          };
+          continue;
+        }
+        // player vs player capture (ownership transfer)
         const loserOwner = small.owner;
         const loserId = small.claimId;
         small.owner = big.owner;
