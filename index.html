@@ -27,6 +27,7 @@
   <b>Orbital Mass</b>
   <span id="status" style="display:block;font-size:11px;opacity:.85;margin:4px 0"></span>
   <button id="pause">Pause</button>
+  <button id="velBtn" title="Toggle velocity vectors (V)">Vel</button>
   <button id="reset">Reset</button>
   <button id="snapBtn" title="Snapshot claims">Snap</button>
   <div id="selInfo" style="font-size:12px;margin-top:8px;line-height:1.4;color:#ccc">Click your mass</div>
@@ -60,7 +61,7 @@
   </details>
 </div>
 <div id="checkpoint" style="display:none">No checkpoint yet</div>
-<div id="info">Click mass → target · RMB eject · larger captures smaller · Deposit · Mine verifies sim · Withdraw</div>
+<div id="info">Click mass → target · RMB eject · V velocity · larger captures · Deposit · Mine · Withdraw</div>
 <canvas id="c"></canvas>
 <script>
 const canvas = document.getElementById('c');
@@ -72,6 +73,7 @@ resize(); addEventListener('resize', resize);
 const G = 4e-4;
 const dt = 0.05;
 let running = true;
+let showVel = false;
 let epoch = 0;
 let selected = null;
 
@@ -513,6 +515,29 @@ function draw() {
     ctx.fillStyle = b.color;
     ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
     ctx.fill();
+    // velocity vector
+    if (showVel) {
+      const tip = worldToScreen(b.x + b.vx * 25, b.y + b.vy * 25, b.z + b.vz * 25);
+      const spd = Math.hypot(b.vx, b.vy, b.vz);
+      if (spd > 0.001) {
+        ctx.beginPath();
+        ctx.strokeStyle = b.isShip ? (b.owner === 'A' ? 'rgba(255,150,150,0.9)' : 'rgba(150,255,150,0.9)') : 'rgba(180,200,255,0.75)';
+        ctx.lineWidth = b.isShip ? 2 : 1.25;
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(tip.x, tip.y);
+        ctx.stroke();
+        // arrowhead
+        const ang = Math.atan2(tip.y - p.y, tip.x - p.x);
+        const ah = 7;
+        ctx.beginPath();
+        ctx.moveTo(tip.x, tip.y);
+        ctx.lineTo(tip.x - ah * Math.cos(ang - 0.4), tip.y - ah * Math.sin(ang - 0.4));
+        ctx.lineTo(tip.x - ah * Math.cos(ang + 0.4), tip.y - ah * Math.sin(ang + 0.4));
+        ctx.closePath();
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.fill();
+      }
+    }
     // selection: yellow ring only on selected
     if (b === selected) {
       ctx.beginPath();
@@ -802,6 +827,26 @@ function loop(t) {
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
+
+
+function setVelVisible(on) {
+  showVel = !!on;
+  const btn = document.getElementById('velBtn');
+  if (btn) {
+    btn.textContent = showVel ? 'Vel ON' : 'Vel';
+    btn.style.borderColor = showVel ? '#8af' : '#444';
+  }
+}
+function toggleVel() { setVelVisible(!showVel); }
+
+document.getElementById('velBtn').onclick = toggleVel;
+addEventListener('keydown', e => {
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+  if (e.key === 'v' || e.key === 'V') {
+    e.preventDefault();
+    toggleVel();
+  }
+});
 
 document.getElementById('pause').onclick = () => {
   running = !running;
