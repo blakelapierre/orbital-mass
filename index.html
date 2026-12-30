@@ -95,8 +95,12 @@ let totalWithdrawn = { A: 0, B: 0 };
 
 // --- Open mining / sim verification ---
 const MINER_CUT = 0.05;
-const SHED_START = 28;       // mass above this begins radiating free debris
-const SHED_RATE = 0.012;     // base fraction of excess mass shed per tick
+const SHED_START = 30;       // mass above this may shed free debris
+const SHED_INTERVAL = 45;    // min ticks between sheds for a body
+const SHED_FRAC = 0.006;     // each emission ~0.6% of parent mass (tiny)
+const SHED_MAX_PIECE = 1.5;  // hard cap on piece mass
+const SHED_SPEED = 4.5;      // eject speed so pieces clear parent radius
+const SHED_IMMUNE = 100;     // ticks before free debris can be captured/merged
           // 5% of each deposit → BCH reward pool
 const ORB_PER_BLOCK = 10;        // mock mine-token (ORB) per accepted block
 const TICKS_PER_BLOCK = 40;      // physics ticks sealed per mine
@@ -230,6 +234,7 @@ function step(n=1) {
         if (d >= contact) continue;
 
         if (a.owner === b.owner && (a.owner === 'A' || a.owner === 'B' || a.owner === 'free')) {
+          if (a.owner === 'free' && ((a.immuneTicks|0) > 0 || (b.immuneTicks|0) > 0)) continue;
           // merge same owner (players or free debris), conserve mass + momentum
           const keep = a.mass >= b.mass ? a : b;
           const eat = keep === a ? b : a;
@@ -276,11 +281,8 @@ function step(n=1) {
         const small = big === a ? b : a;
         if (big.mass <= small.mass) continue;
         if (big.owner === 'free') continue; // debris does not capture
-        if (small.owner === 'free' || (a.owner !== b.owner && big.owner !== 'free')) {
-          /* ok */
-        } else {
-          continue;
-        }
+        if (small.owner === 'free' && (small.immuneTicks|0) > 0) continue; // still flying out
+        if (small.owner !== 'free' && a.owner === b.owner) continue;
         if (small.owner === big.owner) continue;
         const loserOwner = small.owner;
         const loserId = small.claimId;
@@ -312,7 +314,10 @@ function step(n=1) {
         if (toRemove.has(bodies[i])) bodies.splice(i, 1);
       }
     }
-    // large masses shed free debris (anti-whale); others can capture it
+    for (const b of bodies) {
+      if (b.immuneTicks > 0) b.immuneTicks--;
+    }
+    // large masses shed free debris slowly (anti-whale)
     shedFromLargeMasses();
     ticksInBlock++;
   }
@@ -321,45 +326,45 @@ function step(n=1) {
 }
 
 
-/** Oversized claims radiate free mass others can capture (prevents deposit domination). */
+/** Large claims slowly radiate tiny free debris (anti-whale), not a spray. */
 function shedFromLargeMasses() {
   const list = bodies.filter(b => b.isShip && (b.owner === 'A' || b.owner === 'B'));
   for (const parent of list) {
     if (parent.mass <= SHED_START) continue;
+    parent.shedCooldown = (parent.shedCooldown || 0) - 1;
+    if (parent.shedCooldown > 0) continue;
+    // interval shortens slightly for very large masses, but stays infrequent
     const excess = parent.mass - SHED_START;
-    // shed scales up with size: larger → more fragments
-    let shed = excess * SHED_RATE * (1 + excess / SHED_START);
-    shed = Math.min(shed, parent.mass * 0.06, parent.mass - 4);
-    if (shed < 0.8) continue;
-    // split into 1–3 small free pieces
-    const n = shed > 6 ? 3 : shed > 3 ? 2 : 1;
-    const each = shed / n;
-    for (let i = 0; i < n; i++) {
-      if (parent.mass - each < 4) break;
-      const ang = Math.random() * Math.PI * 2;
-      const elev = (Math.random() - 0.5) * 0.8;
-      const ux = Math.cos(ang) * Math.cos(elev);
-      const uy = Math.sin(ang) * Math.cos(elev);
-      const uz = Math.sin(elev);
-      spawnFreeDebris(parent, each, ux, uy, uz);
-    }
+    const interval = Math.max(24, Math.floor(SHED_INTERVAL / (1 + excess / 120)));
+    parent.shedCooldown = interval;
+    // one small piece proportional to parent size
+    let piece = Math.min(SHED_MAX_PIECE, Math.max(0.35, parent.mass * SHED_FRAC));
+    if (parent.mass - piece < SHED_START * 0.5) continue;
+    const ang = Math.random() * Math.PI * 2;
+    const elev = (Math.random() - 0.5) * 1.2;
+    const ux = Math.cos(ang) * Math.cos(elev);
+    const uy = Math.sin(ang) * Math.cos(elev);
+    const uz = Math.sin(elev);
+    spawnFreeDebris(parent, piece, ux, uy, uz);
   }
 }
 
 function spawnFreeDebris(parent, pieceMass, ux, uy, uz) {
-  pieceMass = Math.max(0.5, pieceMass);
-  if (parent.mass - pieceMass < 3) return;
+  pieceMass = Math.max(0.25, Math.min(SHED_MAX_PIECE, pieceMass));
+  if (parent.mass - pieceMass < 5) return;
   parent.mass -= pieceMass;
   parent.r = Math.max(4, Math.cbrt(parent.mass) * 0.5);
-  const speed = 1.2 + Math.random() * 0.8;
-  const recoil = (pieceMass / Math.max(parent.mass, 1)) * speed;
+  const speed = SHED_SPEED + Math.random() * 1.5;
+  const recoil = (pieceMass / Math.max(parent.mass, 1)) * speed * 0.35;
   parent.vx -= ux * recoil;
   parent.vy -= uy * recoil;
   parent.vz -= uz * recoil;
+  // spawn well outside contact radius so no instant re-merge
+  const gap = parent.r + 6 + pieceMass;
   const child = new Body(
-    parent.x + ux * (parent.r + 2),
-    parent.y + uy * (parent.r + 2),
-    parent.z + uz * (parent.r + 2),
+    parent.x + ux * gap,
+    parent.y + uy * gap,
+    parent.z + uz * gap,
     parent.vx + ux * speed,
     parent.vy + uy * speed,
     parent.vz + uz * speed,
@@ -369,11 +374,13 @@ function spawnFreeDebris(parent, pieceMass, ux, uy, uz) {
     'free-' + Math.random().toString(36).slice(2, 7),
     'free'
   );
+  child.r = Math.max(2.5, Math.cbrt(pieceMass) * 0.5);
+  child.immuneTicks = SHED_IMMUNE;
+  child.shedFrom = parent.claimId;
   bodies.push(child);
-  // reduce linked deposit mass proportionally if any
   const dep = deposits.find(d => d.claimId === parent.claimId && d.status === 'active');
   if (dep && dep.mass > 0) {
-    const ratio = pieceMass / (dep.mass + pieceMass);
+    const ratio = pieceMass / (parent.mass + pieceMass);
     dep.bch = Math.max(0, (dep.bch || 0) * (1 - ratio));
     dep.mass = parent.mass;
   }
