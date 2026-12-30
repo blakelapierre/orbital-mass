@@ -28,6 +28,7 @@
   <span id="status" style="display:block;font-size:11px;opacity:.85;margin:4px 0"></span>
   <button id="pause">Pause</button>
   <button id="velBtn" title="Toggle velocity vectors (V)">Vel</button>
+  <button id="gravBtn" title="Toggle gravity pull vectors (G)">Grav</button>
   <button id="reset">Reset</button>
   <button id="snapBtn" title="Snapshot claims">Snap</button>
   <div id="selInfo" style="font-size:12px;margin-top:8px;line-height:1.4;color:#ccc">Click your mass</div>
@@ -61,7 +62,7 @@
   </details>
 </div>
 <div id="checkpoint" style="display:none">No checkpoint yet</div>
-<div id="info">Click mass → target · RMB eject · V velocity · larger captures · Deposit · Mine · Withdraw</div>
+<div id="info">Click mass → target · RMB eject · V velocity · G gravity · larger captures · Deposit · Mine · Withdraw</div>
 <canvas id="c"></canvas>
 <script>
 const canvas = document.getElementById('c');
@@ -74,6 +75,7 @@ const G = 4e-4;
 const dt = 0.05;
 let running = true;
 let showVel = false;
+let showGrav = false;
 let epoch = 0;
 let selected = null;
 
@@ -593,6 +595,42 @@ function draw() {
         ctx.fill();
       }
     }
+    // gravity pull vector (net acceleration from all other masses)
+    if (showGrav) {
+      let ax = 0, ay = 0, az = 0;
+      for (const o of bodies) {
+        if (o === b) continue;
+        const dx = o.x - b.x, dy = o.y - b.y, dz = o.z - b.z;
+        const d2 = dx*dx + dy*dy + dz*dz + 10;
+        const d = Math.sqrt(d2);
+        const f = G * o.mass / d2;
+        ax += f * dx / d;
+        ay += f * dy / d;
+        az += f * dz / d;
+      }
+      const gscale = 400; // visual scale for accel
+      const tip = worldToScreen(b.x + ax * gscale, b.y + ay * gscale, b.z + az * gscale);
+      const gmag = Math.hypot(ax, ay, az);
+      if (gmag > 1e-8) {
+        ctx.beginPath();
+        ctx.strokeStyle = 'rgba(255, 200, 80, 0.85)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([3, 3]);
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(tip.x, tip.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const ang = Math.atan2(tip.y - p.y, tip.x - p.x);
+        const ah = 6;
+        ctx.beginPath();
+        ctx.moveTo(tip.x, tip.y);
+        ctx.lineTo(tip.x - ah * Math.cos(ang - 0.4), tip.y - ah * Math.sin(ang - 0.4));
+        ctx.lineTo(tip.x - ah * Math.cos(ang + 0.4), tip.y - ah * Math.sin(ang + 0.4));
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(255, 200, 80, 0.85)';
+        ctx.fill();
+      }
+    }
     // selection: yellow ring only on selected
     if (b === selected) {
       ctx.beginPath();
@@ -894,12 +932,27 @@ function setVelVisible(on) {
 }
 function toggleVel() { setVelVisible(!showVel); }
 
+function setGravVisible(on) {
+  showGrav = !!on;
+  const btn = document.getElementById('gravBtn');
+  if (btn) {
+    btn.textContent = showGrav ? 'Grav ON' : 'Grav';
+    btn.style.borderColor = showGrav ? '#fc6' : '#444';
+  }
+}
+function toggleGrav() { setGravVisible(!showGrav); }
+
 document.getElementById('velBtn').onclick = toggleVel;
+document.getElementById('gravBtn').onclick = toggleGrav;
 addEventListener('keydown', e => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
   if (e.key === 'v' || e.key === 'V') {
     e.preventDefault();
     toggleVel();
+  }
+  if (e.key === 'g' || e.key === 'G') {
+    e.preventDefault();
+    toggleGrav();
   }
 });
 
