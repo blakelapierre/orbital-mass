@@ -7,7 +7,7 @@
 <style>
   * { box-sizing: border-box; }
   body { margin:0; background:#000; color:#ddd; font-family:monospace; overflow:hidden; touch-action:none; }
-  #ui { position:absolute; top:8px; left:8px; background:rgba(0,0,0,.85); padding:10px; border-radius:6px; z-index:10; max-width:460px; }
+  #ui { position:absolute; top:8px; left:8px; background:rgba(0,0,0,.88); padding:10px 12px; border-radius:8px; z-index:10; max-width:300px; font-size:13px; }
   button { margin:2px; padding:6px 10px; background:#222; color:#ddd; border:1px solid #444; cursor:pointer; }
   button:hover { background:#333; }
   button:disabled { opacity:0.4; cursor:default; }
@@ -24,60 +24,40 @@
 </head>
 <body>
 <div id="ui">
-  <b>Orbital Mass</b> — multiplayer<br>
-  <span class="playerA">● Player A</span> / <span class="playerB">● Player B</span><br>
+  <b>Orbital Mass</b>
+  <span id="status" style="display:block;font-size:11px;opacity:.85;margin:4px 0"></span>
   <button id="pause">Pause</button>
-  <button id="step">Step</button>
-  <button id="checkpoint">Checkpoint</button>
-  <button id="reset">Reset</button><br>
-  <div id="selBox" style="margin:6px 0;padding:8px;border:1px solid #3a3;border-radius:4px;background:rgba(0,40,0,.35);">
-    <b style="color:#8f8">Selected claim</b>
-    <div id="selInfo" style="font-size:12px;line-height:1.45;margin-top:4px;color:#ccc">Click a ship (A red / B green) to see its <b>BCH value</b>.</div>
+  <button id="reset">Reset</button>
+  <button id="snapBtn" title="Snapshot claims">Snap</button>
+  <div id="selInfo" style="font-size:12px;margin-top:8px;line-height:1.4;color:#ccc">Click your mass</div>
+  <div style="margin-top:8px;padding-top:8px;border-top:1px solid #333;font-size:12px">
+    <div style="opacity:.7;margin-bottom:4px">Value: 10 mass = 1 BCH</div>
+    <input id="depAmount" type="number" min="0.01" step="0.01" value="1" style="width:56px" title="BCH amount" />
+    <button id="depositBtn">Deposit</button>
+    <button id="withdrawBtn">Withdraw</button>
   </div>
-  <div id="depositBox" style="margin:6px 0;padding:8px;border:1px solid #444;border-radius:4px;background:rgba(20,20,40,.5);max-height:42vh;overflow:auto;">
-    <b style="color:#fc6">Crypto economy</b>
-    <div style="font-size:11px;line-height:1.4;margin:6px 0 8px;color:#bbb">
-      <b style="color:#ddd">How value works</b><br>
-      • <b>Deposit BCH</b> → creates mass in space (10 mass per 1 BCH)<br>
-      • <b>Gain</b> by capturing smaller enemy mass (you take their claim)<br>
-      • <b>Withdraw / redeem</b> turns your mass back into BCH (ledger + CashToken path)
+  <details style="margin-top:8px;font-size:11px">
+    <summary style="cursor:pointer;opacity:.8">Advanced / multiplayer</summary>
+    <div id="net" style="margin-top:6px">
+      <button id="hostBtn">Host</button>
+      <input id="roomId" placeholder="room id" style="width:100px" />
+      <button id="joinBtn">Join</button>
+      <div id="netStatus">solo</div>
     </div>
-    <div style="font-size:11px;margin-bottom:6px;padding:4px;border-left:3px solid #68f">
-      <b>1. Deposit</b><br>
-      <span style="opacity:.85">On-chain:</span> send BCH to treasury, paste txid, claim.<br>
-      <input id="treasuryAddr" placeholder="treasury bitcoincash:…" style="width:95%;max-width:300px" /><br>
-      <input id="claimTxid" placeholder="payment txid" style="width:95%;max-width:300px" />
-      <button id="claimOnchainBtn">Claim deposit</button><br>
-      <span style="opacity:.85">Or practice offline:</span>
-      <input id="depAmount" type="number" min="0.01" step="0.01" value="1" style="width:56px" /> BCH
-      <button id="depositBtn">Mock deposit</button>
+    <div style="margin-top:6px">
+      <input id="treasuryAddr" placeholder="treasury cashaddr" style="width:95%;max-width:280px" /><br>
+      <input id="claimTxid" placeholder="deposit txid" style="width:95%;max-width:280px" />
+      <button id="claimOnchainBtn">Claim tx</button><br>
+      <input id="ownerCashAddr" placeholder="your payout cashaddr" style="width:95%;max-width:280px" />
+      <button id="redeemBtn">Redeem intent</button>
+      <div id="depInfo" style="margin-top:4px;opacity:.85"></div>
+      <div id="chainStatus" style="color:#8af;margin-top:2px"></div>
     </div>
-    <div style="font-size:11px;margin-bottom:6px;padding:4px;border-left:3px solid #8c8">
-      <b>2. Gain</b><br>
-      Order your mass near a <i>smaller</i> enemy claim — larger captures smaller. Captured value is yours.
-    </div>
-    <div style="font-size:11px;margin-bottom:6px;padding:4px;border-left:3px solid #c86">
-      <b>3. Withdraw / redeem</b><br>
-      Select your claim → Withdraw (ledger) or set cashaddr → CashToken redeem intent.<br>
-      <button id="withdrawBtn">Withdraw selected → BCH ledger</button><br>
-      <input id="ownerCashAddr" placeholder="your payout cashaddr" style="width:95%;max-width:300px" />
-      <button id="redeemBtn">Build CashToken redeem</button>
-    </div>
-    <span id="depInfo" style="font-size:11px;color:#9cf"></span>
-    <div id="chainStatus" style="font-size:11px;color:#8af;margin-top:4px"></div>
-  </div>
-  <span id="status">starting…</span>
-  <div id="net">
-    <div id="netStatus">Offline (solo)</div>
-    <button id="hostBtn">Host room</button>
-    <button id="joinBtn">Join room</button>
-    <input id="roomInput" placeholder="room id" />
-    <div style="margin-top:4px;font-size:11px;opacity:0.8">You control only your color. Peer syncs physics + captures.</div>
-  </div>
-  <small>Wheel zoom · Ctrl+drag pan · Shift+drag rotate · Click ship→dest · Right-click eject · Larger captures smaller</small>
+    <button id="step" style="margin-top:4px">Step</button>
+  </details>
 </div>
-<div id="checkpoint">No checkpoint yet</div>
-<div id="info">Deposit → mass in space → capture enemy mass to gain → withdraw/redeem for BCH. Select a ship to see its crypto value.</div>
+<div id="checkpoint" style="display:none">No checkpoint yet</div>
+<div id="info">Click mass → click target · Right-click eject · Larger captures smaller · Deposit adds mass · Withdraw returns BCH</div>
 <canvas id="c"></canvas>
 <script>
 const canvas = document.getElementById('c');
@@ -695,7 +675,7 @@ document.getElementById('step').onclick = () => {
   if (!conn || isHost) step(4);
   if (isHost) sendState();
 };
-document.getElementById('checkpoint').onclick = makeCheckpoint;
+document.getElementById('snapBtn').onclick = makeCheckpoint;
 document.getElementById('reset').onclick = () => {
   if (conn && !isHost) {
     try { conn.send({ type: 'reset', from: localPlayer }); } catch (_) {}
