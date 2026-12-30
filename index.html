@@ -100,7 +100,7 @@ const SHED_INTERVAL = 180;   // ticks between sheds (slow drip)
 const SHED_FRAC = 0.0002;    // ~0.02% of parent mass per emission
 const SHED_MAX_PIECE = 0.25; // hard cap on piece mass
 const SHED_SPEED = 0.35;     // gentle radial; tangential sets close orbit
-const SHED_IMMUNE = 50;      // short immunity while clearing contact
+const SHED_IMMUNE = 90;      // short immunity while clearing contact
       // short immunity while clearing contact
           // 5% of each deposit → BCH reward pool
 const ORB_PER_BLOCK = 10;        // mock mine-token (ORB) per accepted block
@@ -250,6 +250,11 @@ function step(n=1) {
           keep.r = Math.max(4, Math.cbrt(m) * 0.5);
           keep.order = keep.order || eat.order;
           keep.justWon = 45;
+          if (keep.owner === 'free') {
+            // if both from same parent keep tag; else mark mixed (still not owned by a player)
+            if (keep.shedFrom !== eat.shedFrom) keep.shedFrom = keep.shedFrom || eat.shedFrom;
+            keep.immuneTicks = Math.max(keep.immuneTicks|0, eat.immuneTicks|0);
+          }
           // fold deposit ledger into survivor
           const depK = deposits.find(d => d.claimId === keep.claimId && d.status === 'active');
           const depE = deposits.find(d => d.claimId === eat.claimId && d.status === 'active');
@@ -283,6 +288,8 @@ function step(n=1) {
         if (big.mass <= small.mass) continue;
         if (big.owner === 'free') continue; // debris does not capture
         if (small.owner === 'free' && (small.immuneTicks|0) > 0) continue; // still flying out
+        // shedder never reabsorbs own free debris (anti-whale stays in field)
+        if (small.owner === 'free' && small.shedFrom && small.shedFrom === big.claimId) continue;
         if (small.owner !== 'free' && a.owner === b.owner) continue;
         if (small.owner === big.owner) continue;
         const loserOwner = small.owner;
@@ -356,7 +363,7 @@ function spawnFreeDebris(parent, pieceMass, ux, uy, uz) {
   parent.mass -= pieceMass;
   parent.r = Math.max(4, Math.cbrt(parent.mass) * 0.5);
   // close orbit: just outside contact radius
-  const gap = parent.r + 0.8 + Math.cbrt(pieceMass) * 0.3;
+  const gap = parent.r + 1.5 + Math.cbrt(pieceMass) * 0.4;
   const px = parent.x + ux * gap;
   const py = parent.y + uy * gap;
   const pz = parent.z + uz * gap;
